@@ -20,11 +20,13 @@
  */
 
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const webRoot = join(here, "..");
+const repoRoot = join(webRoot, "..", "..", "..");
 const agentDist = join(webRoot, "..", "agent", "dist", "agent.mjs");
 const agentTarget = join(webRoot, "resources", "agent");
 
@@ -36,6 +38,28 @@ if (!existsSync(agentDist)) {
 rmSync(agentTarget, { recursive: true, force: true });
 mkdirSync(agentTarget, { recursive: true });
 cpSync(agentDist, join(agentTarget, "agent.mjs"));
+
+/**
+ * The build number travels with the agent bundle, as data.
+ *
+ * `scripts/build-number.sh` is the definition (commits since the last version
+ * tag), and it is run here rather than in the agent's source because a number
+ * written into code rots the moment a commit lands. Every launcher — the dev
+ * window, `neu run`, the packaged app extracting this directory — copies
+ * `resources/agent/` wholesale, so all three carry it and none of them has to
+ * know it. A build with no git, no tags, or no bash gets 0, which is what HEAD
+ * on a tag means anyway.
+ */
+function readBuildNumber() {
+  try {
+    const out = execFileSync("bash", [join(repoRoot, "scripts", "build-number.sh")], { cwd: repoRoot, encoding: "utf8" });
+    const build = Number.parseInt(out.trim(), 10);
+    return Number.isInteger(build) && build >= 0 ? build : 0;
+  } catch {
+    return 0;
+  }
+}
+writeFileSync(join(agentTarget, "build.json"), `${JSON.stringify({ build: readBuildNumber() })}\n`);
 
 // The Neutralino client library, served beside the page so the same bundle
 // works when the shell does not inject it (dev mode through the static server).

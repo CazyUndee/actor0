@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { Agent } from "./agent.js";
 import { openBridge, readNeutralinoAuth } from "./native/bridge.js";
@@ -32,15 +33,29 @@ const VERSION = "0.5.7";
  * from the commits since the last version tag.
  *
  * It rides to the page (and into the title bar) through `agent.hello` rather
- * than being baked into the bundle, because the UI is rebuilt more often than
- * it is packaged and a number written into the bundle rots the moment a commit
- * lands. The launcher passes it: it is the process that knows which checkout
- * this build came out of.
+ * than being baked into the source, because the UI is rebuilt more often than
+ * it is packaged and a number written into a file rots the moment a commit
+ * lands. It is read from the process's own environment, an explicit `--build`,
+ * or `build.json` beside the running bundle — which is what `assemble.mjs`
+ * writes at build time, so every launcher that copies `agent/` carries the
+ * number and no launcher has to know it.
  */
 const BUILD = (() => {
   const env = Number.parseInt(process.env.ACTOR0_AGENT_BUILD?.trim() ?? "", 10);
-  return Number.isFinite(env) ? env : argValueBuild();
+  if (Number.isFinite(env)) return env;
+  return argValueBuild() ?? bundledBuild();
 })();
+
+/** The build number the build wrote beside this bundle, when it wrote one. */
+function bundledBuild(): number | undefined {
+  try {
+    const parsed = JSON.parse(readFileSync(new URL("./build.json", import.meta.url), "utf8")) as { build?: unknown };
+    const build = parsed.build;
+    return typeof build === "number" && Number.isInteger(build) && build >= 0 ? build : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 function argValueBuild(): number | undefined {
   const flag = process.argv.indexOf("--build");

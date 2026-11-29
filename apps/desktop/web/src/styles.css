@@ -1094,3 +1094,12 @@ button, input, textarea { font: inherit; color: inherit; }
   border-radius: var(--radius-sm);
 }
 .composer:focus-within { outline: none; }
+
+/* A text field is a keyboard control, so the browser matches `:focus-visible`
+   on a mouse click too, and the rule above then drew an outline *inside* a
+   container that was already painting focus on its own border — the composer's
+   crimson border and ring, the search field's, the form input's. Two
+   highlights, one nested in the other, and the inner one said nothing the
+   outer did not. Every text field here sits in such a surface, so the field
+   drops the outline and the surface keeps the focus signal. */
+input:focus-visible, textarea:focus-visible { outline: none; }

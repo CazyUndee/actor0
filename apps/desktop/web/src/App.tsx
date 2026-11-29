@@ -16,6 +16,7 @@ import {
 } from "./conversation";
 import { mascotDataUri, needsCustomControls, platform, setFavicon } from "./mascot";
 import { parseSlash } from "./slash";
+import { versionLabel } from "./version";
 import type { AgentInfo, ConfigSnapshot, McpStatus, ProviderKind, SessionSummary, UsageSnapshot } from "./protocol";
 
 /** One in-progress resize gesture (frameless window, edge handles). */
@@ -808,7 +809,7 @@ export function App() {
   // moving at all, which reads as a hung app rather than a working one.
   const shimmering = busy;
 
-  // "v0.5.7 (build: 125)" — the version is the user's to order, the build is
+  // "v0.5.7 (build number: 172)" — the version is the user's to order, the build is
   // the number that moves on every commit, and the pair is the only way to tell
   // two packages built from the same version apart. Without it, a user cannot
   // know whether the window they are looking at is the build they were sent.
@@ -938,7 +939,7 @@ export function App() {
     row.style.setProperty("--my", `${event.clientY - rect.top}px`);
   }, []);
 
-  const version = `v${agentInfo?.version ?? "—"}${agentInfo?.build === undefined ? "" : ` (build: ${agentInfo.build})`}`;
+  const version = versionLabel(agentInfo);
   const mascotSrc = mascotDataUri(face);
 
   return (
