@@ -14,6 +14,8 @@
     "package": "npm run agent && npm run build && node scripts/package.mjs",
     "package:host": "npm run agent && npm run build && node scripts/package.mjs",
     "package:win": "npm run agent && npm run build && node scripts/package.mjs win_x64",
+    "register": "node scripts/register-app.mjs",
+    "unregister": "node scripts/register-app.mjs --remove",
     "package:mac": "npm run agent && npm run build && node scripts/package.mjs mac_x64 mac_arm64 mac_universal",
     "package:linux": "npm run agent && npm run build && node scripts/package.mjs linux_x64 linux_arm64 linux_armhf",
     "package:all": "npm run agent && npm run build && node scripts/package.mjs win_x64 mac_x64 mac_arm64 mac_universal linux_x64 linux_arm64 linux_armhf",
