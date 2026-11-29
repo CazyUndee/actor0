@@ -1,5 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
+/** The width of the lip the panel's corner is cut from. */
+const LIP = 16;
+
 /**
  * Where a top-bar menu hangs: the one measurement both menus share.
  *
@@ -112,7 +115,11 @@ export function useMenuAnchor(open: boolean): {
     // beside it rasterised at the fractional coordinate. The two disagree at the
     // one place they are meant to be a single stroke, which is the sharp,
     // aliased corner that survived the fillet being "fixed" twice.
-    const menuTop = Math.round(bar ? bar.bottom : trigger.bottom) - trigger.top;
+    // `- 2`: the panel's top edge sits on the bar's *content* bottom, inside its
+    // 2px border, so its material covers that border along its width. The border
+    // between the panel's two lips is then gone entirely, which is what makes the
+    // open panel read as stretched out of the bar rather than parked under it.
+    const menuTop = Math.round(bar ? bar.bottom : trigger.bottom) - 2 - trigger.top;
     wrap.style.setProperty("--menu-top", `${menuTop}px`);
 
     const chained = caretLeft !== undefined && !useEnd;
@@ -128,8 +135,16 @@ export function useMenuAnchor(open: boolean): {
     // from the bar's top edge into the panel's bottom edge with no corner in it
     // at all.
     const wall = bar?.left ?? margin;
-    const wanted = chained ? caretLeft : useEnd ? trigger.right - width : wall;
-    const finalLeft = Math.min(Math.max(wanted, wall), Math.max(wall, window.innerWidth - width - margin));
+    // Every open panel carries a 16px lip on its right, and one on its left
+    // unless it opens from the bar's own wall (see `.session-dd::after` /
+    // `::before`). The lips are part of what the user sees but not part of
+    // `offsetWidth`, so clamping to the panel alone leaves them hanging outside
+    // the window at narrow widths — the "broken on mobile" case.
+    const opensAtWall = !chained && !useEnd;
+    const leftLip = opensAtWall ? 0 : LIP;
+    const wanted = chained ? caretLeft : useEnd ? trigger.right - width - LIP : wall;
+    const minLeft = wall + leftLip;
+    const finalLeft = Math.min(Math.max(wanted, minLeft), Math.max(minLeft, window.innerWidth - width - LIP - margin));
 
     // The x is computed rather than delegated to CSS. `align-end` alone cannot
     // express it (pinned by its right edge, a 420px panel still runs past the
