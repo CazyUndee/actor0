@@ -697,10 +697,20 @@ button, input, textarea { font: inherit; color: inherit; }
      two shapes meet with no line between them. No top border and square top
      corners complete it: one silhouette, the bar, with a panel hanging off it.
      9px is the bar's padding-bottom; the border is what gets covered. */
-  position: absolute; top: var(--menu-top, calc(100% + 9px)); left: 0; z-index: 60;
-  width: min(420px, 70vw); min-width: 100%; max-height: min(440px, 60vh); overflow: auto;
+  position: absolute; top: var(--menu-top, calc(100% + 2px)); left: 0; z-index: 60;
+  /* 16px narrower than the bar-side edge it used to reach: the last 16px are
+     the lip below, which is where the corner is cut away. */
+  width: calc(min(420px, 70vw) - 16px); min-width: calc(100% - 16px);
+  max-height: min(440px, 60vh); overflow: auto;
   border: 2px solid var(--border-strong); border-top: none;
-  border-radius: 0 0 10px 10px;
+  /* The top corners are the arc, not a decoration drawn beside the panel.
+     A 16px radius *is* the quarter circle, its 2px border follows it, and
+     the browser antialiases it — so the boundary runs bar's bottom edge →
+     panel's corner → panel's wall as one stroke, with no second line to
+     double it and no mask, gradient or `A` command to get backwards. */
+  /* The body has square top corners: the corner that curves belongs to the lip
+     below, which is the only part of the panel that reaches the bar's edge. */
+  border-radius: 0 0 var(--radius-card) var(--radius-card);
   /* Glass, not a card: a dropdown is *not* modal, so it must not dim or blur the
      transcript the way the palette does — you still have to be able to read
      what you are switching away from. A light blur under its own translucent
@@ -727,6 +737,7 @@ button, input, textarea { font: inherit; color: inherit; }
   animation: push-open 0.26s cubic-bezier(0.22, 0.9, 0.24, 1.06);
 }
 .session-menu::-webkit-scrollbar { width: 0; height: 0; }
+
 /* `align-end` is a hook, not a position: useMenuAnchor measures the side with
    more room, clamps the panel's width to it, and sets `left` inline. Position
    left to CSS and it cannot be measured in the same pass it is applied in. */
@@ -739,65 +750,40 @@ button, input, textarea { font: inherit; color: inherit; }
    bottom edge, and the only curve left in that corner region is the fillet at
    the panel's other end. */
 .top-bar:has(.session-dd.flush-left) { border-bottom-left-radius: 0; }
-
-/* The fillet: the concave curve that joins the bar's bottom edge to the
-   extension's side wall, so the two surfaces meet as one moulding instead of a
-   90-degree notch. Both are drawn on the trigger's wrapper, because the panel
-   itself has `overflow: auto` and would clip anything outside its own box.
-
-   `--menu-left` and `--menu-width` are the panel's geometry, set by
-   useMenuAnchor. Each gradient is a 12px square whose circle is centred on the
-   corner *away* from the join: nearer than 10px stays clear, 10-12px is the
-   border's arc, beyond that is the panel's own material. */
-.session-dd.chained::before,
+/* The lip: the 16px of the panel between its body's wall and the edge it would
+   have reached, with the corner cut out of it. A quarter disc is taken from the
+   lip's top-left, so the material that remains is the strip under the bar, and
+   the arc from (edge, bar) down to (wall, 16px lower) is the boundary. The disc
+   is a mask and the arc is the same circle stroked, so the cut and its 2px line
+   are the same curve — and it descends *leftwards*, which is the direction the
+   body's wall continues in.
+   Drawn on the wrapper rather than the panel because the panel's `overflow:
+   auto` would clip it. */
 .session-dd::after {
   content: "";
   position: absolute;
-  /* Overlapped 1px into the panel's wall, and *not* into the bar's border. A
-     radial gradient with hard stops fades at its own box edge, so an arc that
-     merely abuts the wall leaves a one-pixel notch where the stroke ends —
-     which at 8x is a gap in the outline and at 1x is the sharp corner this has
-     been accused of three times. The top tangency needs no overlap: it lands on
-     the bar's 2px border, which is brighter than the fillet's own stroke, so a
-     faded endpoint there is invisible — while overlapping it *up* painted the
-     fillet's dark material over that border and thinned it by a pixel. 16px is
-     the bar's own border-radius, so the curve is the curve the bar already
-     uses at its other corners. */
-  top: calc(var(--menu-top, 100%) + 2px);
-  width: 16px; height: 16px;
+  top: var(--menu-top, 100%);
+  /* 2px further left than the body's wall, and above the panel, so the body's
+     own border is covered where the arc replaces it. */
+  left: calc(var(--menu-left, 0px) + var(--menu-width, 0px) - 2px);
+  z-index: 61;
+  width: 18px; height: 16px;
   pointer-events: none;
-  z-index: 59;
-  /* The arc is the panel's own 2px border continued round the join — same
-     colour, same width. It was drawn in `--border-window` (#6d6b68), the lighter
-     ring the window itself wears, against a border of `--border-strong`
-     (#4a4948): a light arc against a dark line, which reads as a sharp edge
-     whatever its radius, and is half of why this corner survived three passes.
-     The material behind it is the panel's background *and* its backdrop blur,
-     or the fillet is a slightly different dark from the panel it continues. */
-  /* An SVG arc, not a radial gradient with hard stops. Chromium renders those
-     aliased — sampled across the band the luminance went 19 -> 70 in a single
-     pixel, with no intermediate value anywhere, which is exactly the "non
-     antialiased rounding" this corner has been reported three times. Curves in
-     an SVG are rasterised with coverage antialiasing, so the stroke has soft
-     edges by construction. The fill is the panel's own material, drawn under
-     the stroke so the inside of the arc is the panel and the outside is the
-     transcript. */
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='M16 0H0A16 16 0 0 0 16 16Z' fill='%23141414' fill-opacity='.9'/%3E%3Cpath d='M0 0A16 16 0 0 0 16 16' fill='none' stroke='%234a4948' stroke-width='2'/%3E%3C/svg%3E");
   background-size: 100% 100%;
-  backdrop-filter: blur(10px) saturate(1.05);
-  -webkit-backdrop-filter: blur(10px) saturate(1.05);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='16' viewBox='0 0 18 16'%3E%3Cmask id='f'%3E%3Crect width='18' height='16' fill='%23fff'/%3E%3Ccircle cx='18' cy='16' r='16' fill='%23000'/%3E%3C/mask%3E%3Crect width='18' height='16' fill='%23141414' fill-opacity='.9' mask='url(%23f)'/%3E%3Ccircle cx='18' cy='16' r='16' fill='none' stroke='%234a4948' stroke-width='2'/%3E%3C/svg%3E");
 }
-.session-dd.chained::before { left: calc(var(--menu-left, 0px) - 15px); }
-.session-dd::after {
-  left: calc(var(--menu-left, 0px) + var(--menu-width, 0px) - 1px);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='M0 0H16A16 16 0 0 1 0 16Z' fill='%23141414' fill-opacity='.9'/%3E%3Cpath d='M16 0A16 16 0 0 1 0 16' fill='none' stroke='%234a4948' stroke-width='2'/%3E%3C/svg%3E");
+.session-menu.flush-left {
+  /* Square, because this corner's wall *is* the bar's wall: a radius here
+     would pull the panel's wall 16px inward over its top rows and leave a
+     step exactly where the two walls are meant to be one line. The rounded
+     corner belongs at the other end, where the panel's wall meets the bar's
+     bottom edge and there is a corner to soften. */
+  border-top-left-radius: 0;
 }
-/* Nothing is drawn while the panel is shut, and a panel at the bar's own left
-   wall must not grow a fillet outside the bar. */
-.session-dd::after,
-.session-dd.chained::before { opacity: 0; }
-.session-dd.menu-open::after { opacity: 1; }
-.session-dd.menu-open.chained::before { opacity: 1; }
+
+/* Nothing is drawn outside the panel: its own rounded corners are the curve, so
+   there is no fillet element to keep in register with it. */
+
 
 @keyframes dropdown-push {
   0% {

@@ -112,7 +112,7 @@ export function useMenuAnchor(open: boolean): {
     // beside it rasterised at the fractional coordinate. The two disagree at the
     // one place they are meant to be a single stroke, which is the sharp,
     // aliased corner that survived the fillet being "fixed" twice.
-    const menuTop = Math.round(bar ? bar.bottom : trigger.bottom) - 2 - trigger.top;
+    const menuTop = Math.round(bar ? bar.bottom : trigger.bottom) - trigger.top;
     wrap.style.setProperty("--menu-top", `${menuTop}px`);
 
     const chained = caretLeft !== undefined && !useEnd;
