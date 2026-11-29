@@ -196,6 +196,14 @@ button, input, textarea { font: inherit; color: inherit; }
 .top-bar {
   flex: 1;
   min-width: 0;
+  /* An explicit height, because the bar's bottom edge is where the dropdown's
+     fillet is anchored and a text line box made it 41.563px: the panel's top
+     border then landed at y=78 and the bar's border occupied 77.56–79.56, so the
+     panel covered half of it and left a hairline of the bar's own border across
+     the top of the menu — a straight edge exactly where the two surfaces are
+     supposed to be one. 42px puts the bar's bottom on y=80 and every join on a
+     whole pixel. */
+  height: 42px;
   display: flex;
   gap: 10px;
   /* Stretch, not center: the triggers have to fill the bar's height so their
@@ -697,6 +705,12 @@ button, input, textarea { font: inherit; color: inherit; }
      transcript the way the palette does — you still have to be able to read
      what you are switching away from. A light blur under its own translucent
      panel keeps it in the window's material without taking the page hostage. */
+  /* No scrollbar. The bar's session list is hundreds of rows long, so this panel
+     always scrolls, and the 10px OS thumb sat inside the panel's right border —
+     exactly where the fillet joins it. The corner read as a hard edge because
+     the outermost stroke there was the thumb, not the border. A transient menu
+     scrolls by wheel and by drag; it does not need to advertise itself. */
+  scrollbar-width: none;
   background: rgba(20, 20, 20, 0.9);
   backdrop-filter: blur(10px) saturate(1.05);
   -webkit-backdrop-filter: blur(10px) saturate(1.05);
@@ -712,14 +726,13 @@ button, input, textarea { font: inherit; color: inherit; }
   transform-origin: top center;
   animation: push-open 0.26s cubic-bezier(0.22, 0.9, 0.24, 1.06);
 }
+.session-menu::-webkit-scrollbar { width: 0; height: 0; }
 /* `align-end` is a hook, not a position: useMenuAnchor measures the side with
    more room, clamps the panel's width to it, and sets `left` inline. Position
    left to CSS and it cannot be measured in the same pass it is applied in. */
-/* A fused panel at the bar's left wall would be cut by the bar's 16px
-   bottom-left curve, leaving a notch exactly where the two meet. While such a
-   panel is open the bar squares that corner, so the union is one continuous
-   edge. */
-.top-bar:has(.session-menu.flush-left) { border-bottom-left-radius: 0; }
+/* The bar keeps its own pill silhouette whatever opens under it: the panel is
+   slotted in past the arc (see useMenuAnchor's BAR_RADIUS), so nothing has to
+   square the bar's corner to hide a panel poking out under it. */
 
 /* The fillet: the concave curve that joins the bar's bottom edge to the
    extension's side wall, so the two surfaces meet as one moulding instead of a
@@ -734,27 +747,44 @@ button, input, textarea { font: inherit; color: inherit; }
 .session-dd::after {
   content: "";
   position: absolute;
+  /* Overlapped 1px into the panel's wall, and *not* into the bar's border. A
+     radial gradient with hard stops fades at its own box edge, so an arc that
+     merely abuts the wall leaves a one-pixel notch where the stroke ends —
+     which at 8x is a gap in the outline and at 1x is the sharp corner this has
+     been accused of three times. The top tangency needs no overlap: it lands on
+     the bar's 2px border, which is brighter than the fillet's own stroke, so a
+     faded endpoint there is invisible — while overlapping it *up* painted the
+     fillet's dark material over that border and thinned it by a pixel. 16px is
+     the bar's own border-radius (`BAR_RADIUS` in useMenuAnchor), so the curve is
+     the curve the bar already uses. */
   top: calc(var(--menu-top, 100%) + 2px);
-  width: 12px; height: 12px;
+  width: 16px; height: 16px;
   pointer-events: none;
   z-index: 59;
-  /* The arc is the border's 2px band, not 1.4px: a thinner stroke than the
-     lines it joins reads as a second, inset edge, which is exactly the
-     "sharp corner and a rounded one" it looked like. The stop at 12px is the
-     box's own edge, so the band ends where the panel's border begins and the
-     two are one continuous stroke. */
-  background: radial-gradient(circle 12px at 0% 100%,
-    transparent 0 10px,
-    var(--border-window) 10px 12px,
-    rgba(20, 20, 20, 0.9) 12px);
+  /* The arc is the panel's own 2px border continued round the join — same
+     colour, same width. It was drawn in `--border-window` (#6d6b68), the lighter
+     ring the window itself wears, against a border of `--border-strong`
+     (#4a4948): a light arc against a dark line, which reads as a sharp edge
+     whatever its radius, and is half of why this corner survived three passes.
+     The material behind it is the panel's background *and* its backdrop blur,
+     or the fillet is a slightly different dark from the panel it continues. */
+  /* An SVG arc, not a radial gradient with hard stops. Chromium renders those
+     aliased — sampled across the band the luminance went 19 -> 70 in a single
+     pixel, with no intermediate value anywhere, which is exactly the "non
+     antialiased rounding" this corner has been reported three times. Curves in
+     an SVG are rasterised with coverage antialiasing, so the stroke has soft
+     edges by construction. The fill is the panel's own material, drawn under
+     the stroke so the inside of the arc is the panel and the outside is the
+     transcript. */
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='M16 0H0A16 16 0 0 0 16 16Z' fill='%23141414' fill-opacity='.9'/%3E%3Cpath d='M0 0A16 16 0 0 0 16 16' fill='none' stroke='%234a4948' stroke-width='2'/%3E%3C/svg%3E");
+  background-size: 100% 100%;
+  backdrop-filter: blur(10px) saturate(1.05);
+  -webkit-backdrop-filter: blur(10px) saturate(1.05);
 }
-.session-dd.chained::before { left: calc(var(--menu-left, 0px) - 11.5px); }
+.session-dd.chained::before { left: calc(var(--menu-left, 0px) - 15px); }
 .session-dd::after {
-  left: calc(var(--menu-left, 0px) + var(--menu-width, 0px) - 0.5px);
-  background: radial-gradient(circle 12px at 100% 100%,
-    transparent 0 10px,
-    var(--border-window) 10px 12px,
-    rgba(20, 20, 20, 0.9) 12px);
+  left: calc(var(--menu-left, 0px) + var(--menu-width, 0px) - 1px);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='M0 0H16A16 16 0 0 1 0 16Z' fill='%23141414' fill-opacity='.9'/%3E%3Cpath d='M16 0A16 16 0 0 1 0 16' fill='none' stroke='%234a4948' stroke-width='2'/%3E%3C/svg%3E");
 }
 /* Nothing is drawn while the panel is shut, and a panel at the bar's own left
    wall must not grow a fillet outside the bar. */
@@ -762,8 +792,6 @@ button, input, textarea { font: inherit; color: inherit; }
 .session-dd.chained::before { opacity: 0; }
 .session-dd.menu-open::after { opacity: 1; }
 .session-dd.menu-open.chained::before { opacity: 1; }
-
-.top-bar:has(.session-dd.flush-left) { border-bottom-left-radius: 0; }
 
 @keyframes dropdown-push {
   0% {

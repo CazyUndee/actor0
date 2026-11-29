@@ -1,5 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
+/** The bar's own border-radius: where its outline stops being a curve. */
+const BAR_RADIUS = 16;
+
 /**
  * Where a top-bar menu hangs: the one measurement both menus share.
  *
@@ -105,15 +108,27 @@ export function useMenuAnchor(open: boolean): {
     // the bar's bottom and `top: 100%` would open the panel inside the bar, over
     // the directory line. `- 2` puts the panel's first row exactly on the bar's
     // 2px bottom border, which is what covers it.
-    wrap.style.setProperty("--menu-top", `${(bar ? bar.bottom - trigger.top : trigger.height) - 2}px`);
+    // Whole pixels, and rounded in *page* space rather than in the wrapper's.
+    // The wrapper sits at the trigger's own fractional top (49.5625 on this
+    // window), so an integer offset still put the panel's 2px border at a
+    // fractional y — where the compositor snaps it — while the concave fillet
+    // beside it rasterised at the fractional coordinate. The two disagree at the
+    // one place they are meant to be a single stroke, which is the sharp,
+    // aliased corner that survived the fillet being "fixed" twice.
+    const menuTop = Math.round(bar ? bar.bottom : trigger.bottom) - 2 - trigger.top;
+    wrap.style.setProperty("--menu-top", `${menuTop}px`);
 
     const chained = caretLeft !== undefined && !useEnd;
     const width = menu.offsetWidth;
     // The leftmost control has no caret before it, so it opens from the bar's
-    // own left wall: sharing one vertical line is what makes the panel and the
-    // bar read as a single fused shape.
-    const wanted = chained ? caretLeft : useEnd ? trigger.right - width : (bar?.left ?? trigger.left);
-    const wall = bar?.left ?? margin;
+    // own left wall — but not from the *very* wall: the bar is a 16px pill, and
+    // a panel whose wall started at the bar's left edge stood 16px outside the
+    // pill's bottom-left arc, so its square top corner poked out under a rounded
+    // one. Slotting the panel in where the arc finishes (x = wall + 16, the
+    // point where the bar's outline turns horizontal) puts the two shapes on one
+    // continuous silhouette with no notch and nothing to disguise.
+    const wall = (bar?.left ?? margin) + BAR_RADIUS;
+    const wanted = chained ? caretLeft : useEnd ? trigger.right - width : wall;
     const finalLeft = Math.min(Math.max(wanted, wall), Math.max(wall, window.innerWidth - width - margin));
 
     // The x is computed rather than delegated to CSS. `align-end` alone cannot
@@ -121,14 +136,15 @@ export function useMenuAnchor(open: boolean): {
     // left wall at 520px), and a class-based clamp cannot be *measured* in the
     // same pass it is applied in, so the dressing below would classify a panel
     // that is already at the wall as though it were still chained.
-    menu.style.left = `${finalLeft - trigger.left}px`;
+    const menuLeft = Math.round(finalLeft) - trigger.left;
+    menu.style.left = `${menuLeft}px`;
     // At the bar's own wall the two shapes share an edge and no fillet belongs
     // outside the bar; the bar also squares that corner, so the union is one
     // continuous outline.
     const atWall = Math.abs(finalLeft - wall) <= 1;
     setOrigin(atWall ? "wall" : chained ? "caret" : "trigger");
-    wrap.style.setProperty("--menu-left", `${finalLeft - trigger.left}px`);
-    wrap.style.setProperty("--menu-width", `${width}px`);
+    wrap.style.setProperty("--menu-left", `${menuLeft}px`);
+    wrap.style.setProperty("--menu-width", `${Math.round(width)}px`);
     // The first row inside the panel lines up with the *trigger's* own highlight
     // on the x axis: same fused shape, so the list's first column continues the
     // control instead of starting 8px further in from it. Capped, because a
