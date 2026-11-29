@@ -730,9 +730,15 @@ button, input, textarea { font: inherit; color: inherit; }
 /* `align-end` is a hook, not a position: useMenuAnchor measures the side with
    more room, clamps the panel's width to it, and sets `left` inline. Position
    left to CSS and it cannot be measured in the same pass it is applied in. */
-/* The bar keeps its own pill silhouette whatever opens under it: the panel is
-   slotted in past the arc (see useMenuAnchor's BAR_RADIUS), so nothing has to
-   square the bar's corner to hide a panel poking out under it. */
+/* A panel whose wall is the bar's wall is a continuation of the bar's wall, so
+   the bar's bottom-left radius has to go for as long as it is open — otherwise
+   the pill's quarter-circle curves inward while the panel's square corner stands
+   outside it, and the corner shows a rounded edge and a sharp one at the same
+   time. That pair is what read as an inverted fillet. With the radius squared
+   the outline is one straight line from the bar's top edge into the panel's
+   bottom edge, and the only curve left in that corner region is the fillet at
+   the panel's other end. */
+.top-bar:has(.session-dd.flush-left) { border-bottom-left-radius: 0; }
 
 /* The fillet: the concave curve that joins the bar's bottom edge to the
    extension's side wall, so the two surfaces meet as one moulding instead of a
@@ -755,8 +761,8 @@ button, input, textarea { font: inherit; color: inherit; }
      the bar's 2px border, which is brighter than the fillet's own stroke, so a
      faded endpoint there is invisible — while overlapping it *up* painted the
      fillet's dark material over that border and thinned it by a pixel. 16px is
-     the bar's own border-radius (`BAR_RADIUS` in useMenuAnchor), so the curve is
-     the curve the bar already uses. */
+     the bar's own border-radius, so the curve is the curve the bar already
+     uses at its other corners. */
   top: calc(var(--menu-top, 100%) + 2px);
   width: 16px; height: 16px;
   pointer-events: none;

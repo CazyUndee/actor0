@@ -1,8 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
-/** The bar's own border-radius: where its outline stops being a curve. */
-const BAR_RADIUS = 16;
-
 /**
  * Where a top-bar menu hangs: the one measurement both menus share.
  *
@@ -121,13 +118,16 @@ export function useMenuAnchor(open: boolean): {
     const chained = caretLeft !== undefined && !useEnd;
     const width = menu.offsetWidth;
     // The leftmost control has no caret before it, so it opens from the bar's
-    // own left wall — but not from the *very* wall: the bar is a 16px pill, and
-    // a panel whose wall started at the bar's left edge stood 16px outside the
-    // pill's bottom-left arc, so its square top corner poked out under a rounded
-    // one. Slotting the panel in where the arc finishes (x = wall + 16, the
-    // point where the bar's outline turns horizontal) puts the two shapes on one
-    // continuous silhouette with no notch and nothing to disguise.
-    const wall = (bar?.left ?? margin) + BAR_RADIUS;
+    // own left wall, on the bar's own x: the two walls are one line. Inset by
+    // the bar's radius instead (the previous attempt) the panel's wall stood
+    // 16px inside the bar's, and the space between them was filled by the bar's
+    // bottom-left quarter-circle — a convex blob beside a square corner, which
+    // reads as an inverted fillet and is why this looked wrong however the
+    // fillet itself was drawn. While such a panel is open the bar squares that
+    // corner (`.top-bar:has(.session-dd.flush-left)`), so the line runs straight
+    // from the bar's top edge into the panel's bottom edge with no corner in it
+    // at all.
+    const wall = bar?.left ?? margin;
     const wanted = chained ? caretLeft : useEnd ? trigger.right - width : wall;
     const finalLeft = Math.min(Math.max(wanted, wall), Math.max(wall, window.innerWidth - width - margin));
 
