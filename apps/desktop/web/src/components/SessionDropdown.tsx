@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { SessionSummary } from "../protocol";
 import { Caret } from "./Caret";
+import { MenuOutline } from "./MenuOutline";
 import { useMenuAnchor } from "./useMenuAnchor";
 
 /**
@@ -100,7 +101,7 @@ export function SessionDropdown(props: {
   // The same placement every bar menu uses (see useMenuAnchor): the leftmost
   // trigger opens from the bar's left wall, so this panel and the bar share one
   // vertical line and read as one fused shape rather than a card beside it.
-  const { wrapRef, menuRef, menuClass, wrapClass } = useMenuAnchor(open);
+  const { wrapRef, menuRef, menuClass, wrapClass, flushLeft } = useMenuAnchor(open);
 
   const label = props.title ?? "new conversation";
   const untitled = (session: SessionSummary): string =>
@@ -273,6 +274,7 @@ export function SessionDropdown(props: {
           ) : null}
         </div>
       ) : null}
+      {open ? <MenuOutline menuRef={menuRef} flushLeft={flushLeft} /> : null}
     </div>
   );
 }

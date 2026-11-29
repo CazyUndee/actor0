@@ -1,7 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-
-/** The width of the lip the panel's corner is cut from. */
-const LIP = 16;
+import { MENU_FLARE } from "./MenuOutline";
 
 /**
  * Where a top-bar menu hangs: the one measurement both menus share.
@@ -33,6 +31,8 @@ export function useMenuAnchor(open: boolean): {
   menuRef: React.RefObject<HTMLDivElement | null>;
   menuClass: string;
   wrapClass: string;
+  /** The panel's left wall is the bar's wall: its top-left corner is square. */
+  flushLeft: boolean;
 } {
   const wrapRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -93,14 +93,18 @@ export function useMenuAnchor(open: boolean): {
     // fits that room. A 460px panel in a 520px window fits neither edge, so
     // picking a side was never enough on its own.
     const margin = 16;
-    const roomRight = window.innerWidth - trigger.left - margin;
-    const roomLeft = trigger.right - margin;
+    // The room a panel may take is the room its *silhouette* needs: the mouth
+    // overhangs the body by a flare on each side (see MenuOutline), and the
+    // flare is part of what the user sees, so clamping by the body alone hangs
+    // the mouth outside the window at narrow widths.
+    const roomRight = window.innerWidth - trigger.left - margin - MENU_FLARE;
+    const roomLeft = trigger.right - margin - MENU_FLARE;
     const useEnd = roomLeft > roomRight;
     setAlignEnd(useEnd);
     const room = useEnd ? roomLeft : roomRight;
     if (natural > room) menu.style.maxWidth = `${Math.max(240, room)}px`;
     // ... and never wider than the bar it hangs from.
-    const barRoom = (bar?.width ?? window.innerWidth) - 4;
+    const barRoom = (bar?.width ?? window.innerWidth) - 4 - MENU_FLARE * 2;
     if (menu.offsetWidth > barRoom) menu.style.maxWidth = `${Math.max(240, barRoom)}px`;
 
     // The panel hangs from the *bar's* bottom edge, not the trigger's: below
@@ -135,16 +139,13 @@ export function useMenuAnchor(open: boolean): {
     // from the bar's top edge into the panel's bottom edge with no corner in it
     // at all.
     const wall = bar?.left ?? margin;
-    // Every open panel carries a 16px lip on its right, and one on its left
-    // unless it opens from the bar's own wall (see `.session-dd::after` /
-    // `::before`). The lips are part of what the user sees but not part of
-    // `offsetWidth`, so clamping to the panel alone leaves them hanging outside
-    // the window at narrow widths — the "broken on mobile" case.
+    // Every open panel carries a flare on its right, and one on its left
+    // unless it opens from the bar's own wall (see `.session-dd.flush-left`).
     const opensAtWall = !chained && !useEnd;
-    const leftLip = opensAtWall ? 0 : LIP;
-    const wanted = chained ? caretLeft : useEnd ? trigger.right - width - LIP : wall;
+    const leftLip = opensAtWall ? 0 : MENU_FLARE;
+    const wanted = chained ? caretLeft : useEnd ? trigger.right - width - MENU_FLARE : wall;
     const minLeft = wall + leftLip;
-    const finalLeft = Math.min(Math.max(wanted, minLeft), Math.max(minLeft, window.innerWidth - width - LIP - margin));
+    const finalLeft = Math.min(Math.max(wanted, minLeft), Math.max(minLeft, window.innerWidth - width - MENU_FLARE - margin));
 
     // The x is computed rather than delegated to CSS. `align-end` alone cannot
     // express it (pinned by its right edge, a 420px panel still runs past the
@@ -182,6 +183,7 @@ export function useMenuAnchor(open: boolean): {
   return {
     wrapRef,
     menuRef,
+    flushLeft: origin === "wall",
     wrapClass: open ? state : "",
     menuClass: [
       "fused",

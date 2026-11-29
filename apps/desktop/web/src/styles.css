@@ -691,111 +691,106 @@ button, input, textarea { font: inherit; color: inherit; }
   animation: shimmer-sweep 1.6s linear infinite;
 }
 .session-menu {
-  /* Fused with the bar, not parked under it. `top: 100% + 9px` puts the panel's
-     top edge on the bar's *content* bottom — inside the bar's 2px bottom border
-     — so the panel's own background covers that border along its width and the
-     two shapes meet with no line between them. No top border and square top
-     corners complete it: one silhouette, the bar, with a panel hanging off it.
-     9px is the bar's padding-bottom; the border is what gets covered. */
+  /* The panel's box, and nothing else. The silhouette that hangs it off the bar
+     — mouth, concave throat, wall, rounded bottom — is one measured SVG path
+     behind this element (see MenuOutline.tsx); a border plus a decoration per
+     corner is two geometries that have to be kept in agreement by hand, and a
+     stroked arc beside a 2px border band is not tangent to it at either end,
+     which is the step this corner has had in every version.
+     `top` is `--menu-top`: the panel's top edge sits on the bar's *content*
+     bottom, 2px inside its border, so the silhouette's fill covers that border
+     along the mouth and the two shapes meet with no line between them. */
   position: absolute; top: var(--menu-top, calc(100% + 2px)); left: 0; z-index: 60;
-  /* 16px narrower than the bar-side edge it used to reach: the last 16px are
-     the lip below, which is where the corner is cut away. */
+  /* 16px narrower than the edge the mouth hangs from: the mouth overhangs the
+     body by MENU_FLARE on each side, and that overhang is drawn by the outline,
+     so it is not part of this box (and not part of `offsetWidth`, which is what
+     the clamp measures — the anchor reserves the flare explicitly). */
   width: calc(min(420px, 70vw) - 16px); min-width: calc(100% - 16px);
   max-height: min(440px, 60vh); overflow: auto;
-  border: 2px solid var(--border-strong); border-top: none;
-  /* The top corners are the arc, not a decoration drawn beside the panel.
-     A 16px radius *is* the quarter circle, its 2px border follows it, and
-     the browser antialiases it — so the boundary runs bar's bottom edge →
-     panel's corner → panel's wall as one stroke, with no second line to
-     double it and no mask, gradient or `A` command to get backwards. */
-  /* The body has square top corners: the corner that curves belongs to the lip
-     below, which is the only part of the panel that reaches the bar's edge. */
-  border-radius: 0 0 var(--radius-card) var(--radius-card);
-  /* Glass, not a card: a dropdown is *not* modal, so it must not dim or blur the
-     transcript the way the palette does — you still have to be able to read
-     what you are switching away from. A light blur under its own translucent
-     panel keeps it in the window's material without taking the page hostage. */
+  /* No border, no background, no shadow, no backdrop blur. All four follow the
+     element's rectangle and the shape is not a rectangle: a blur under it would
+     either stop at the rectangle (a haze inside the scooped-out throat) or blur
+     the silhouette's own edge. The outline carries the fill, the 2px border and
+     a drop-shadow that follows the path. */
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   /* No scrollbar. The bar's session list is hundreds of rows long, so this panel
      always scrolls, and the 10px OS thumb sat inside the panel's right border —
-     exactly where the fillet joins it. The corner read as a hard edge because
+     exactly where the throat joins it. The corner read as a hard edge because
      the outermost stroke there was the thumb, not the border. A transient menu
      scrolls by wheel and by drag; it does not need to advertise itself. */
   scrollbar-width: none;
-  background: rgba(20, 20, 20, 0.9);
-  backdrop-filter: blur(10px) saturate(1.05);
-  -webkit-backdrop-filter: blur(10px) saturate(1.05);
-  box-shadow: var(--shadow-md);
-  /* The extra left padding is `--menu-inset` (see useMenuAnchor): it puts the
+  /* 8px, not 6px: this used to be a 2px border plus 6px of padding, and the
+     content starts where it always has — the border is drawn by the outline, so
+     the padding has to carry it.
+     The extra left padding is `--menu-inset` (see useMenuAnchor): it puts the
      first row's highlight on the trigger's own left edge, so the panel's content
      column continues the control it belongs to. */
-  padding: 6px 6px 6px calc(6px + var(--menu-inset, 0px));
+  padding: 8px 8px 8px calc(8px + var(--menu-inset, 0px));
   /* Pushed down, not faded in: the panel is squashed along its own axis and
      springs back past its length, and the bottom corners open up as it settles.
      That is the "extruded from the bar" read the flat 4px slide could not give:
-     a panel that only fades has no material, a panel that stretches does. */
+     a panel that only fades has no material, a panel that stretches does.
+     The outline runs the same animation from the panel's own top-left (see
+     below), so the two stay in step by construction. */
   transform-origin: top center;
   animation: push-open 0.26s cubic-bezier(0.22, 0.9, 0.24, 1.06);
 }
 .session-menu::-webkit-scrollbar { width: 0; height: 0; }
+
+/* The silhouette. Its box is wider than the panel's by the flare on each side
+   and by 2px of clipped stroke all round, and it is placed by the same two
+   variables the panel is — the anchor positions the panel inline, so measuring
+   the panel here would leave the outline a frame behind it on the open. */
+.menu-outline {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  overflow: visible;
+  /* A drop-shadow, not a box-shadow: it follows the path, so the shadow is the
+     beaker's shape rather than the rectangle around it. */
+  filter: drop-shadow(0 12px 28px rgba(0, 0, 0, 0.45));
+  animation: push-open 0.26s cubic-bezier(0.22, 0.9, 0.24, 1.06);
+}
+/* Opaque, and deliberately so. The shell is opaque and this is glass over the
+   transcript: at 90% the answer behind it was still legible through the panel,
+   which is a legibility cost with nothing in return — it is the surface you read
+   a list on. One colour over the whole shape is also the point: with the old
+   panel there was a lip's material above and the panel's below, and the two
+   agreed at the top of the panel and nowhere else. */
+.menu-outline-fill {
+  fill: #141414;
+}
+.menu-outline-stroke {
+  fill: none;
+  stroke: var(--border-strong);
+  /* Double width, clipped to the fill: the visible band is the inner 2px, which
+     is the same 2px the bar's border occupies inside the bar. A centred 2px
+     stroke would straddle the silhouette's edge instead — half of it outside
+     the shape it is meant to be the edge of. */
+  stroke-width: 4;
+  stroke-linejoin: round;
+}
 
 /* `align-end` is a hook, not a position: useMenuAnchor measures the side with
    more room, clamps the panel's width to it, and sets `left` inline. Position
    left to CSS and it cannot be measured in the same pass it is applied in. */
 /* A panel whose wall is the bar's wall is a continuation of the bar's wall, so
    the bar's bottom-left radius has to go for as long as it is open — otherwise
-   the pill's quarter-circle curves inward while the panel's square corner stands
+   the bar's quarter-circle curves inward while the panel's square corner stands
    outside it, and the corner shows a rounded edge and a sharp one at the same
-   time. That pair is what read as an inverted fillet. With the radius squared
-   the outline is one straight line from the bar's top edge into the panel's
-   bottom edge, and the only curve left in that corner region is the fillet at
-   the panel's other end. */
+   time. With the radius squared the two borders are one straight line from the
+   bar's top edge into the panel's bottom edge, and the only curve left anywhere
+   in the join is the throat at the panel's other end. */
 .top-bar:has(.session-dd.flush-left) { border-bottom-left-radius: 0; }
-/* The lip: the 16px of the panel between its body's wall and the edge it would
-   have reached, with the corner cut out of it. A quarter disc is taken from the
-   lip's top-left, so the material that remains is the strip under the bar, and
-   the arc from (edge, bar) down to (wall, 16px lower) is the boundary. The disc
-   is a mask and the arc is the same circle stroked, so the cut and its 2px line
-   are the same curve — and it descends *leftwards*, which is the direction the
-   body's wall continues in.
-   Drawn on the wrapper rather than the panel because the panel's `overflow:
-   auto` would clip it. */
-.session-dd::after {
-  content: "";
-  position: absolute;
-  top: var(--menu-top, 100%);
-  /* 2px further left than the body's wall, and above the panel, so the body's
-     own border is covered where the arc replaces it. */
-  left: calc(var(--menu-left, 0px) + var(--menu-width, 0px));
-  z-index: 61;
-  width: 18px; height: 18px;
-  pointer-events: none;
-  background-size: 100% 100%;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 18 18'%3E%3Cmask id='f'%3E%3Crect width='18' height='18' fill='%23fff'/%3E%3Ccircle cx='17' cy='17' r='17' fill='%23000'/%3E%3C/mask%3E%3Crect width='18' height='18' fill='%23141414' fill-opacity='.9' mask='url(%23f)'/%3E%3Ccircle cx='17' cy='17' r='16' fill='none' stroke='%234a4948' stroke-width='2'/%3E%3C/svg%3E");
-}
-.session-dd:not(.flush-left)::before {
-  content: "";
-  position: absolute;
-  top: var(--menu-top, 100%);
-  /* 2px further left than the body's wall, and above the panel, so the body's
-     own border is covered where the arc replaces it. */
-  left: calc(var(--menu-left, 0px) - 18px);
-  z-index: 61;
-  width: 18px; height: 18px;
-  pointer-events: none;
-  background-size: 100% 100%;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 18 18'%3E%3Cmask id='f'%3E%3Crect width='18' height='18' fill='%23fff'/%3E%3Ccircle cx='3' cy='17' r='17' fill='%23000'/%3E%3C/mask%3E%3Crect width='18' height='18' fill='%23141414' fill-opacity='.9' mask='url(%23f)'/%3E%3Ccircle cx='3' cy='17' r='16' fill='none' stroke='%234a4948' stroke-width='2'/%3E%3C/svg%3E");
-}
-
-/* Drawn only while the panel is open: a lip under a shut menu is a stray
-   curve floating below the bar. */
-.session-dd::after, .session-dd::before { opacity: 0; }
-.session-dd.menu-open::after { opacity: 1; }
-.session-dd.menu-open:not(.flush-left)::before { opacity: 1; }
-
-
-
-/* Nothing is drawn outside the panel: its own rounded corners are the curve, so
-   there is no fillet element to keep in register with it. */
+/* Nothing is drawn outside the panel. The curve is a segment of the panel's own
+   outline; there is no second element to keep in register with it, and nothing
+   is painted for a menu that is shut because the whole outline is unmounted with
+   it. */
 
 
 @keyframes dropdown-push {
@@ -1070,6 +1065,7 @@ button, input, textarea { font: inherit; color: inherit; }
 @media (prefers-reduced-motion: reduce) {
   .new-session-blob,
   .session-menu,
+  .menu-outline,
   .context-menu,
   .slash-modal-panel,
   .reasoning-body,

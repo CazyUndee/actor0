@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Caret } from "./Caret";
+import { MenuOutline } from "./MenuOutline";
 import { useMenuAnchor } from "./useMenuAnchor";
 
 /**
@@ -31,7 +32,7 @@ export function BarDropdown(props: {
   onOpenChange: (open: boolean) => void;
   children: ReactNode;
 }) {
-  const { wrapRef, menuRef, menuClass, wrapClass } = useMenuAnchor(props.open);
+  const { wrapRef, menuRef, menuClass, wrapClass, flushLeft } = useMenuAnchor(props.open);
 
   return (
     <div className={`session-dd ${wrapClass}`} ref={wrapRef}>
@@ -56,6 +57,7 @@ export function BarDropdown(props: {
           {props.children}
         </div>
       ) : null}
+      {props.open ? <MenuOutline menuRef={menuRef} flushLeft={flushLeft} /> : null}
     </div>
   );
 }
