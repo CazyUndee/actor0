@@ -24,13 +24,13 @@ The UI runs in a browser with the agent beside it, which is the fastest loop:
 
 ```bash
 # terminal 1 — the agent, on the dev default port
-ACTOR0_AGENT_PORT=3000 npm --workspace @actor0/desktop-agent run dev
+ACTOR0_AGENT_PORT=4143 npm --workspace @actor0/desktop-agent run dev
 
 # terminal 2 — the UI
 npm --workspace @actor0/desktop-web run dev
 ```
 
-Open http://127.0.0.1:5174. The UI finds the agent at `ws://127.0.0.1:3000`
+Open http://127.0.0.1:5174. The UI finds the agent at `ws://127.0.0.1:4143` (the dev default)
 because there is no shell to write `.tmp/agent.json`.
 
 To run the real window, build both halves and let Neutralino serve them:

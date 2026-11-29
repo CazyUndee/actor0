@@ -6,7 +6,7 @@
  * This is the reliable dev path: it does not depend on the page being able to
  * call Neutralino's native API (which needs a valid client token — something
  * chrome mode does not inject into a fetchable globals file), and it does not
- * depend on the agent picking port 3000. The agent prints its port; this script
+ * depend on the agent picking the dev default port. The agent prints its port; this script
  * catches it and serves it to the UI as a static file.
  */
 import { spawn } from "node:child_process";

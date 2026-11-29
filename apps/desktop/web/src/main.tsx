@@ -60,8 +60,8 @@ async function ensureNeutralinoClient(): Promise<void> {
  * The agent is started *before* the UI is mounted when a shell is present, and
  * the port it reports is handed straight to the client — not re-derived. That
  * hand-off is the whole handshake: `startAgent` watches the agent's stdout for
- * its port, and a port thrown away here is a UI that guesses 3000 while a live
- * agent sits on an OS-assigned one nobody is talking to.
+ * its port, and a port thrown away here is a UI that guesses the dev default
+ * port while a live agent sits on an OS-assigned one nobody is talking to.
  */
 async function boot(): Promise<void> {
   try {

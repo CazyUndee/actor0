@@ -36,7 +36,18 @@ export type AgentClientOptions = {
 type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => void };
 
 
-const DEV_DEFAULT_PORT = 3000;
+/**
+ * The port the UI assumes when nothing told it one — `vite dev`, where there is
+ * no shell to report the agent's port.
+ *
+ * Deliberately not 3000. That port is what Rails, Next, Express, Nuxt and every
+ * `npm init` scaffold also want, so a UI that guesses it connects to an
+ * unrelated dev server or to nothing, and the only thing the user sees is
+ * "could not reach the agent at 127.0.0.1:3000" on a loop while a live agent
+ * sits on an OS-assigned port. 0x41/0x43 is "AC", the first two letters of
+ * actor0, which makes it greppable and unlikely to belong to anything else.
+ */
+export const DEV_DEFAULT_PORT = 4143;
 
 /** Where the shell records the agent's port and token, beside its own auth file. */
 export const AGENT_INFO_FILE = ".tmp/agent.json";
@@ -114,7 +125,7 @@ export async function readLauncherEndpoint(): Promise<LauncherEndpoint | null> {
  * the port file a launcher dropped next to the served app (fetchable over HTTP,
  * which is the path that works in chrome mode without a working Neutralino
  * bridge), and finally the dev default — the honest answer only when the agent
- * really is expected on 3000.
+ * really is expected on `DEV_DEFAULT_PORT`.
  */
 export async function discoverAgentUrl(): Promise<{ url: string; token?: string }> {
   if (discovered) {
