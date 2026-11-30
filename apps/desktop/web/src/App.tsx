@@ -747,24 +747,39 @@ export function App() {
   // The window's own icon (taskbar, hover preview, alt-tab) is the mascot too.
   // The favicon covers the in-page mark; setIcon covers everything the OS shows.
   // Behind window.setIcon is the OS's own big+small icon pair — one call sets
-  // both. It needs the client connected, so it retries briefly rather than
-  // racing the socket (a silently-dropped call is what left the taskbar on
-  // defaults before).
+  // both.
+  //
+  // The path is `NL_PATH`-relative, not resource-root-relative, and this call
+  // does not tell you when it resolved to nothing: `/icon.png` (the shape the
+  // fetch above uses for the same file) returns `{ success: true }` and leaves
+  // the window with *no* icon at all, which is what "the icon is gone" looked
+  // like. Measured with WM_GETICON on the live window: `/icon.png`, `icon.png`,
+  // `/app/icon.png`, `/icon.ico` and `/app/icon.ico` all return success and all
+  // leave ICON_BIG/ICON_SMALL at 0; `/resources/app/icon.png` sets both.
+  //
+  // It also has to wait for the agent connection: the client library answers an
+  // unconnected call with `{ success: false }` rather than throwing, so key the
+  // effect on `connection`.
   useEffect(() => {
     if (window.NL_MODE !== "window") return;
+    if (connection !== "open") return;
     let cancelled = false;
     const trySet = async (attempt = 0): Promise<void> => {
       if (cancelled) return;
+      let ok = false;
       try {
-        await window.Neutralino?.window?.setIcon?.("/icon.png");
+        const res = (await window.Neutralino?.window?.setIcon?.("/resources/app/icon.png")) as
+          | { success?: boolean }
+          | undefined;
+        ok = res?.success !== false;
       } catch {
-        if (attempt < 10) setTimeout(() => void trySet(attempt + 1), 500);
-        return;
+        ok = false;
       }
+      if (!ok && attempt < 10) setTimeout(() => void trySet(attempt + 1), 400);
     };
     void trySet();
     return () => { cancelled = true; };
-  }, []);
+  }, [connection]);
 
   const providerLabel = snapshot?.provider?.model ?? snapshot?.config?.model ?? "no provider";
   const providerName = snapshot?.activeProvider ?? "built-in";
