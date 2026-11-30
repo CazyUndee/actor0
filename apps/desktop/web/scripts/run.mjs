@@ -71,15 +71,17 @@ async function startAgent() {
 /**
  * Hand the window's frame to the page (scripts/win-frameless.ps1).
  *
- * Windows draws two things over a borderless window that neither the config
- * nor the CSS can reach: a WS_THICKFRAME non-client band (7px a side) and the
- * 1px translucent DWMWA_BORDER_COLOR line. Both read as a second border
- * outside the app's own ring, so both are cleared here — by the same script
- * the packaged launcher runs, because a dev build and a shipped build must not
- * disagree about how many borders the app has.
+ * Windows draws three things over a borderless window that neither the config
+ * nor the CSS can reach: a WS_THICKFRAME non-client band (7px a side), the 1px
+ * translucent DWMWA_BORDER_COLOR line, and the corner itself, which DWM will
+ * only round at 8px. The script clears the first two and cuts the third as a
+ * window region at the app's 16px, then stays resident to keep that region true
+ * as the window resizes. It is the same script the packaged launcher runs,
+ * because a dev build and a shipped build must not disagree about the app's
+ * silhouette.
  *
- * Resize is in-page (invisible edge handles) rather than a native frame, and
- * the shell radius is the silhouette, so there is nothing to lose by it.
+ * It does not exit, by design, so its own output is reported as it arrives and
+ * "did it work" is answered by that output rather than by an exit code.
  */
 function stripNativeFrame() {
   if (process.platform !== "win32") return Promise.resolve(false);
@@ -119,11 +121,16 @@ async function main() {
       "--load-dir-res",
       "--path=.",
       `--mode=${mode}`,
-      // No `--window-transparent`: a transparent window is created
-      // WS_EX_LAYERED, and Windows will not thumbnail a layered window, so the
-      // taskbar card and Alt-Tab had nothing to show. The rounding now comes
-      // from DWM (win-frameless.ps1, DWMWA_WINDOW_CORNER_PREFERENCE), which is
-      // anti-aliased and costs only the radius: DWM's is fixed at 8px.
+      // Transparent window: the page's own anti-aliased 16px border-radius is
+      // the silhouette, at any radius.
+      //
+      // This costs the taskbar and Alt-Tab previews (a layered window has no
+      // redirection surface to thumbnail — measured, and the three ways out are
+      // set out in scripts/win-frameless.ps1, which is where the trade is
+      // documented). It is deliberate: the other two ways to get a preview cut
+      // the corner to Windows' 8px, or to 16px with 1px steps and no
+      // anti-aliasing.
+      ...(mode === "window" ? ["--window-transparent"] : []),
     ],
     {
       cwd: web,
@@ -134,10 +141,10 @@ async function main() {
 
 
   // No native frame (see stripNativeFrame): the client area is the whole
-  // window, so the CSS hairline is the only border.
+  // window, so the app's own surfaces are the only borders.
   if (mode === "window") {
     void stripNativeFrame().then((ok) => {
-      console.log(ok ? "[run] native frame stripped" : "[run] could not strip the native frame");
+      if (!ok) console.log("[run] could not strip the native frame");
     });
   }
 

@@ -1,9 +1,6 @@
 :root {
   /* Semantic roles, mirroring the CLI's theme vocabulary. */
   --bg: #0a0a0a;
-  /* Behind the whole shell, under every translucent surface: what the window
-     paints where the shell does not reach. */
-  --bg-window: #141011;
   --text: #f0ede8;
   --muted: #7d7c79;
   --dim: #444342;
@@ -31,9 +28,6 @@
      the titlebar's divider lit up a 2x2 block at each corner. Opaque values
      composite to themselves, so an intersection is invisible. */
   --border-strong: #4a4948;
-  /* The window's own outline: the brightest line in the app, because it is the
-     edge of the window and has to hold against a dark desktop. */
-  --border-window: #6d6b68;
   /* One highlight for every row the pointer can land on: menus, pickers,
      palettes, panels. It used to be five different greys at five heights. */
   --hl: #2b2b2a;
@@ -43,19 +37,11 @@
   --radius-sm: 8px;
   --radius-md: 12px;
   --radius-lg: 16px;
-  /* The window's own corner, and it is not a taste decision: the desktop app's
-     window is opaque, so Windows rounds it (DWMWA_WINDOW_CORNER_PREFERENCE in
-     scripts/win-frameless.ps1) and DWM's radius is fixed at 8px. Anything drawn
-     at a wider radius is a second curve crossing the OS clip, which is exactly
-     the "thinner, not anti-aliased" corner the transparent window was bought
-     to avoid. So .shell inherits the OS radius and the app's 2px ring follows
-     it.
-
-     Why opaque at all: a transparent window is WS_EX_LAYERED and Windows keeps
-     no redirection surface for one, so the taskbar hover card and Alt-Tab had
-     no preview of the app. An opaque window is a real composited surface and
-     both come back. Inner chrome keeps --radius-lg, which is unaffected. */
-  --radius-window: 8px;
+  /* The window's own corner. The window is transparent, so this radius *is* the
+     silhouette: the browser anti-aliases it at any size, which is what neither a
+     clip region (a 1px step) nor DWM (fixed 8px) can do. The price is in the
+     taskbar card — see scripts/win-frameless.ps1. */
+  --radius-window: 16px;
   /* One radius for everything that is a *card in the transcript*: the answer,
      a tool row, the thinking block, a fence. They were 8px and 14px in the same
      column, which reads as two different kinds of object rather than one
@@ -67,14 +53,14 @@
 
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
-html { overflow: hidden; background: var(--bg-window); }
+html { overflow: hidden; background: transparent; }
 body {
-  /* Opaque, and the same near-black the shell's gradient ends on. The window is
-     opaque too (DWM rounds it at 8px), so nothing here is cut out of the
-     desktop; this colour only exists so that a fractional pixel where the
-     browser's curve meets the OS clip reads as the app rather than as the
-     WebView's default white. */
-  background: var(--bg-window);
+  /* The window is transparent (modes.window.transparent), so the page's alpha is
+     the window's alpha: this must be transparent, or the corners come back as
+     opaque blocks. The 16px card below is the silhouette, and its curve is
+     anti-aliased by the browser at any radius — which is what neither a clip
+     region (hard mask) nor DWM (fixed 8px) can do. */
+  background: transparent;
   color: var(--text);
   font: 14px/1.45 var(--font-mono);
   -webkit-font-smoothing: antialiased;
@@ -104,43 +90,22 @@ button, input, textarea { font: inherit; color: inherit; }
      dark-on-white text, it does not remove it.
      The translucency worth having is *inside* the window — the bar, the cards,
      the dropdowns, over an opaque shell — so that is where it lives now. */
-  background: linear-gradient(180deg, #1f1819, var(--bg-window));
-  /* The silhouette. The window is opaque and DWM rounds it at a fixed 8px, so
-     this radius has to be that number and no bigger: it is the same curve, and
-     the ring below inherits it. */
+  background: linear-gradient(180deg, #1f1819, #141011);
+  /* The silhouette: the window is transparent, so this radius is the window's
+     corner radius. Anti-aliased by the browser, at any size. */
   border-radius: var(--radius-window);
   overflow: hidden;
   position: relative;
 }
-/* The one and only border, drawn as an overlay.
-
-   An inset box-shadow on .shell paints *under* the children, and the titlebar
-   reaches every edge — so the ring was only visible where nothing covered it,
-   i.e. the corners, which is exactly the "rounded grey corner with nothing
-   inside" look. As an ::after above the content it reads on all four edges. */
-.shell::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  /* Same 2px and colour as the top bar and the composer. An inset shadow on a
-     `border-radius: inherit` box follows the silhouette's actual curve at every
-     pixel, which a border on the parent cannot do once the children reach the
-     edges. */
-  box-shadow: inset 0 0 0 2px var(--border-window);
-  pointer-events: none;
-  z-index: 40;
-}
-/* It is the *only* border because scripts/win-frameless.ps1 clears the 1px
-   DWMWA_BORDER_COLOR line Windows 11 draws around every window. That line is
-   translucent and sits just outside this ring, so leaving it in place is an app
-   wearing two borders — a light see-through one outside its own, which is what
-   this ring was removed in favour of once and should not be again. */
+/* No outer ring. The window used to wear a 2px box-shadow overlay as its edge —
+   the brightest line in the app, drawn just inside the OS clip — and it was the
+   last thing standing between this window and every other window on the
+   desktop: framed apps have no outline at all. The app's borders now all live
+   *inside* it, on their own surfaces (the top bar and the composer each carry
+   their own 2px), so the window's edge is the silhouette and nothing else. */
 /* Maximised, the window is the screen (minus the taskbar): the OS edge is the
-   frame, so a radius would cut four corners off the app and an outline would
-   draw a second border 2px inside the real one. */
-.shell.maximized, .shell.maximized::after { border-radius: 0; }
-.shell.maximized::after { box-shadow: none; }
+   frame, so a radius would cut four corners off the app. */
+.shell.maximized { border-radius: 0; }
 
 /* Custom title bar — replaces the native top bar in borderless window mode and
    sits at the very top of the app in every mode. Draggable so the window can

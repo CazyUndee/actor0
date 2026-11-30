@@ -1,10 +1,10 @@
 <#
 Strips the frame Windows draws around the app's borderless window.
 
-The window is borderless and opaque (neutralino.config.json,
-modes.window), so Windows rounds it and the app draws its own 2px ring just
-inside that curve. DWM adds two things neither the config nor the CSS can
-reach, and both are a second border:
+The window is borderless and transparent (neutralino.config.json,
+modes.window), so the page's own anti-aliased border-radius *is* the window's
+silhouette. DWM adds two things neither the config nor the CSS can reach, and
+both are a second border:
 
   1. WS_THICKFRAME, when the window is resizable: a real non-client area that
      shrinks the client rect by 7px a side and paints that band. Removing the
@@ -17,13 +17,34 @@ reach, and both are a second border:
      that: the attribute is a DWM call, and DwmSetWindowAttribute is not in
      Neutralino's native API.
 
-Corner preference is set to ROUND, not DONOTROUND. The window is opaque, so
-Windows owns the silhouette: DWMWA_WINDOW_CORNER_PREFERENCE rounds it and the
-rounding is anti-aliased and carries the system shadow. It is fixed at 8px,
-which is why the page's --radius-window is 8px — a wider CSS radius would be a
-second curve crossing this clip. The app used to ask for DONOTROUND and draw its
-own 16px curve into a transparent window; that cost the taskbar and Alt-Tab
-previews, because a layered window has no redirection surface to thumbnail.
+Corner preference is set to DONOTROUND for the same reason the border is
+cleared: the page's radius is the silhouette. DWM's own rounding is fixed at
+8px and would clip the app's 16px curve.
+
+That last sentence is the whole reason the app has no taskbar or Alt-Tab
+preview, and it is a trade, not an oversight. Measured on the live window
+three ways:
+
+  transparent (this file as it stands)  16px anti-aliased  DwmRegisterThumbnail
+                                        corners            reports a 200x108
+                                                           source for a
+                                                           1100x780 window and
+                                                           draws nothing
+  opaque, DWM rounds the corners        8px anti-aliased   previews work, but
+                                        corners, not 16px  the corner is
+                                                           Windows', not the
+                                                           app's
+  opaque, window region at 16px         16px, hard-edged   previews work, but a
+                                        (no anti-aliasing) region edge cannot
+                                                           anti-alias: the arcs
+                                                           are 1px steps
+
+A transparent window is WS_EX_LAYERED and Windows keeps no redirection surface
+for one, which is why the first row has no preview; the anti-aliasing and the
+preview are mutually exclusive on this platform. The app has chosen the corner.
+DwmSetIconicThumbnail — the one way to hand DWM a preview bitmap for a window it
+will not thumbnail — returns E_INVALIDARG to any process other than the window's
+own, so it is not reachable from here either.
 
 Run by both launch paths — scripts/run.mjs (dev, window mode) and
 start-actor0.vbs (packaged) — so there is one copy of this and not two that
@@ -52,7 +73,7 @@ $DWMWA_NCRENDERING_POLICY = 2
 $DWMWA_WINDOW_CORNER_PREFERENCE = 33
 $DWMWA_BORDER_COLOR = 34
 $DWMNCRP_DISABLED = 1
-$DWMWCP_ROUND = 2
+$DWMWCP_DONOTROUND = 1
 $DWMWA_COLOR_NONE = [int]0xFFFFFFFE
 
 # The shell binary is named `actor0-<version>-win-x64.exe` in a package and
@@ -71,7 +92,7 @@ while ((Get-Date) -lt $deadline) {
     }
     $ncr = $DWMNCRP_DISABLED
     [Frameless]::DwmSetWindowAttribute($h, $DWMWA_NCRENDERING_POLICY, [ref]$ncr, 4) | Out-Null
-    $corner = $DWMWCP_ROUND
+    $corner = $DWMWCP_DONOTROUND
     [Frameless]::DwmSetWindowAttribute($h, $DWMWA_WINDOW_CORNER_PREFERENCE, [ref]$corner, 4) | Out-Null
     $none = $DWMWA_COLOR_NONE
     $hr = [Frameless]::DwmSetWindowAttribute($h, $DWMWA_BORDER_COLOR, [ref]$none, 4)
