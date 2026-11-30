@@ -1,6 +1,9 @@
 :root {
   /* Semantic roles, mirroring the CLI's theme vocabulary. */
   --bg: #0a0a0a;
+  /* Behind the whole shell, under every translucent surface: what the window
+     paints where the shell does not reach. */
+  --bg-window: #141011;
   --text: #f0ede8;
   --muted: #7d7c79;
   --dim: #444342;
@@ -40,6 +43,19 @@
   --radius-sm: 8px;
   --radius-md: 12px;
   --radius-lg: 16px;
+  /* The window's own corner, and it is not a taste decision: the desktop app's
+     window is opaque, so Windows rounds it (DWMWA_WINDOW_CORNER_PREFERENCE in
+     scripts/win-frameless.ps1) and DWM's radius is fixed at 8px. Anything drawn
+     at a wider radius is a second curve crossing the OS clip, which is exactly
+     the "thinner, not anti-aliased" corner the transparent window was bought
+     to avoid. So .shell inherits the OS radius and the app's 2px ring follows
+     it.
+
+     Why opaque at all: a transparent window is WS_EX_LAYERED and Windows keeps
+     no redirection surface for one, so the taskbar hover card and Alt-Tab had
+     no preview of the app. An opaque window is a real composited surface and
+     both come back. Inner chrome keeps --radius-lg, which is unaffected. */
+  --radius-window: 8px;
   /* One radius for everything that is a *card in the transcript*: the answer,
      a tool row, the thinking block, a fence. They were 8px and 14px in the same
      column, which reads as two different kinds of object rather than one
@@ -51,14 +67,14 @@
 
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
-html { overflow: hidden; background: transparent; }
+html { overflow: hidden; background: var(--bg-window); }
 body {
-  /* The window is transparent (modes.window.transparent), so the page's alpha is
-     the window's alpha: this must be transparent, or the corners come back as
-     opaque blocks. The 16px card below is the silhouette, and its curve is
-     anti-aliased by the browser at any radius — which is what neither a clip
-     region (hard mask) nor DWM (fixed 8px) can do. */
-  background: transparent;
+  /* Opaque, and the same near-black the shell's gradient ends on. The window is
+     opaque too (DWM rounds it at 8px), so nothing here is cut out of the
+     desktop; this colour only exists so that a fractional pixel where the
+     browser's curve meets the OS clip reads as the app rather than as the
+     WebView's default white. */
+  background: var(--bg-window);
   color: var(--text);
   font: 14px/1.45 var(--font-mono);
   -webkit-font-smoothing: antialiased;
@@ -88,10 +104,11 @@ button, input, textarea { font: inherit; color: inherit; }
      dark-on-white text, it does not remove it.
      The translucency worth having is *inside* the window — the bar, the cards,
      the dropdowns, over an opaque shell — so that is where it lives now. */
-  background: linear-gradient(180deg, #1f1819, #141011);
-  /* The silhouette: the window is transparent, so this radius is the window's
-     corner radius. Anti-aliased by the browser, at any size. */
-  border-radius: var(--radius-lg);
+  background: linear-gradient(180deg, #1f1819, var(--bg-window));
+  /* The silhouette. The window is opaque and DWM rounds it at a fixed 8px, so
+     this radius has to be that number and no bigger: it is the same curve, and
+     the ring below inherits it. */
+  border-radius: var(--radius-window);
   overflow: hidden;
   position: relative;
 }

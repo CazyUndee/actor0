@@ -119,10 +119,11 @@ async function main() {
       "--load-dir-res",
       "--path=.",
       `--mode=${mode}`,
-      // Transparent window: the page's own anti-aliased border-radius becomes
-      // the silhouette, at any radius. Without it the OS gives a square window
-      // (and DWM's rounding is fixed at 8px, a region's edge cannot anti-alias).
-      ...(mode === "window" ? ["--window-transparent"] : []),
+      // No `--window-transparent`: a transparent window is created
+      // WS_EX_LAYERED, and Windows will not thumbnail a layered window, so the
+      // taskbar card and Alt-Tab had nothing to show. The rounding now comes
+      // from DWM (win-frameless.ps1, DWMWA_WINDOW_CORNER_PREFERENCE), which is
+      // anti-aliased and costs only the radius: DWM's is fixed at 8px.
     ],
     {
       cwd: web,

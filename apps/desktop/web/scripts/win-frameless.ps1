@@ -1,10 +1,10 @@
 <#
 Strips the frame Windows draws around the app's borderless window.
 
-The window is borderless and transparent (neutralino.config.json,
-modes.window), so the page's own anti-aliased border-radius is the window's
-silhouette and the app draws its own 2px ring inside it. DWM adds two things
-neither the config nor the CSS can reach, and both are a second border:
+The window is borderless and opaque (neutralino.config.json,
+modes.window), so Windows rounds it and the app draws its own 2px ring just
+inside that curve. DWM adds two things neither the config nor the CSS can
+reach, and both are a second border:
 
   1. WS_THICKFRAME, when the window is resizable: a real non-client area that
      shrinks the client rect by 7px a side and paints that band. Removing the
@@ -17,10 +17,13 @@ neither the config nor the CSS can reach, and both are a second border:
      that: the attribute is a DWM call, and DwmSetWindowAttribute is not in
      Neutralino's native API.
 
-Corner preference is set to DONOTROUND for the same reason the border is
-cleared: the page's radius is the silhouette. DWM's own rounding is fixed at
-8px and would clip the app's 16px curve, which is what makes a corner look
-"thinner and not anti-aliased".
+Corner preference is set to ROUND, not DONOTROUND. The window is opaque, so
+Windows owns the silhouette: DWMWA_WINDOW_CORNER_PREFERENCE rounds it and the
+rounding is anti-aliased and carries the system shadow. It is fixed at 8px,
+which is why the page's --radius-window is 8px — a wider CSS radius would be a
+second curve crossing this clip. The app used to ask for DONOTROUND and draw its
+own 16px curve into a transparent window; that cost the taskbar and Alt-Tab
+previews, because a layered window has no redirection surface to thumbnail.
 
 Run by both launch paths — scripts/run.mjs (dev, window mode) and
 start-actor0.vbs (packaged) — so there is one copy of this and not two that
@@ -49,7 +52,7 @@ $DWMWA_NCRENDERING_POLICY = 2
 $DWMWA_WINDOW_CORNER_PREFERENCE = 33
 $DWMWA_BORDER_COLOR = 34
 $DWMNCRP_DISABLED = 1
-$DWMWCP_DONOTROUND = 1
+$DWMWCP_ROUND = 2
 $DWMWA_COLOR_NONE = [int]0xFFFFFFFE
 
 # The shell binary is named `actor0-<version>-win-x64.exe` in a package and
@@ -68,7 +71,7 @@ while ((Get-Date) -lt $deadline) {
     }
     $ncr = $DWMNCRP_DISABLED
     [Frameless]::DwmSetWindowAttribute($h, $DWMWA_NCRENDERING_POLICY, [ref]$ncr, 4) | Out-Null
-    $corner = $DWMWCP_DONOTROUND
+    $corner = $DWMWCP_ROUND
     [Frameless]::DwmSetWindowAttribute($h, $DWMWA_WINDOW_CORNER_PREFERENCE, [ref]$corner, 4) | Out-Null
     $none = $DWMWA_COLOR_NONE
     $hr = [Frameless]::DwmSetWindowAttribute($h, $DWMWA_BORDER_COLOR, [ref]$none, 4)

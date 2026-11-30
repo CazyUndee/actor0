@@ -55,7 +55,7 @@
       "injectClientLibrary": false,
       "borderless": true,
       "sizeConstraint": false,
-      "transparent": true
+      "transparent": false
     },
     "chrome": {
       "args": "--user-data-dir=${NL_PATH}/.chrome-profile --class=actor0 --disable-pinch --disable-zoom --app-window-title=actor0",
