@@ -288,7 +288,16 @@ export function App() {
 
   useEffect(() => {
     const client = new AgentClient({
-      onState: setConnection,
+      // Startup timeline. `performance.now()` is milliseconds from navigation
+      // start, so these three marks say where the wait actually is without a
+      // stopwatch: paint (first-paint/first-contentful-paint, already recorded by
+      // the browser), `agent-open` (the socket is up and the app can ask for
+      // anything), and `agent-ready` (the first snapshot has been rendered).
+      // Read them with performance.getEntriesByType("mark") over CDP.
+      onState: (state) => {
+        setConnection(state);
+        if (state === "open") performance.mark("agent-open");
+      },
       onNotification: (notification) => {
         switch (notification.type) {
           case "turn.started": {
@@ -780,6 +789,13 @@ export function App() {
     void trySet();
     return () => { cancelled = true; };
   }, [connection]);
+
+  // The end of the startup timeline: the first render that has the agent's
+  // snapshot in it. An effect rather than a render-time call, so this is the
+  // frame *after* the content is on screen, which is what a person sees.
+  useEffect(() => {
+    if (snapshot) performance.mark("agent-ready");
+  }, [snapshot]);
 
   const providerLabel = snapshot?.provider?.model ?? snapshot?.config?.model ?? "no provider";
   const providerName = snapshot?.activeProvider ?? "built-in";

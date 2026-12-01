@@ -90,31 +90,61 @@ async function readHomeLauncherState(): Promise<LauncherEndpoint | null> {
   }
 }
 
-/** Dev serves its port record next to the page; packaged builds keep it beside the executable or in $HOME. */
+/**
+ * The launcher's record beside the executable (`NL_PATH/agent/port.json`), or in
+ * `$HOME/.actor0/agent/port.json` where the app is a signed bundle.
+ *
+ * The two locations are raced, not tried in turn: on a cold start the native
+ * filesystem bridge takes a few hundred milliseconds to come up, and a serial
+ * read behind it added that latency to *every* launch before the HTTP record
+ * was even attempted. The order below is a preference among answers that arrive
+ * at about the same time, not a sequence.
+ */
 export async function readLauncherEndpoint(): Promise<LauncherEndpoint | null> {
-  try {
-    const res = await fetch("/agent-port.json", { cache: "no-store" });
-    if (res.ok) {
-      const endpoint = parseLauncherEndpoint(await res.json());
-      if (endpoint) return endpoint;
+  const served = (async (): Promise<LauncherEndpoint | null> => {
+    try {
+      const res = await fetch("/agent-port.json", { cache: "no-store" });
+      if (!res.ok) return null;
+      return parseLauncherEndpoint(await res.json());
+    } catch {
+      return null;
     }
-  } catch {
-    /* no served record */
-  }
-  const filesystem = typeof window !== "undefined" ? window.Neutralino?.filesystem : undefined;
-  if (filesystem) {
-    const fromHome = await readHomeLauncherState();
-    if (fromHome) return fromHome;
-    if (window.NL_PATH) {
-      try {
-        const raw = await filesystem.readFile(`${window.NL_PATH}/agent/port.json`);
-        return parseLauncherEndpoint(JSON.parse(raw));
-      } catch {
-        /* no packaged record */
-      }
+  })();
+
+  const beside = (async (): Promise<LauncherEndpoint | null> => {
+    const filesystem = typeof window !== "undefined" ? window.Neutralino?.filesystem : undefined;
+    if (!filesystem || !window.NL_PATH) return null;
+    try {
+      return parseLauncherEndpoint(JSON.parse(await filesystem.readFile(`${window.NL_PATH}/agent/port.json`)));
+    } catch {
+      return null;
     }
+  })();
+
+  const fromHome = readHomeLauncherState();
+  const settled = await Promise.allSettled([fromHome, beside, served].map((p) => withinWindow(p)));
+  for (const result of settled) {
+    if (result.status === "fulfilled" && result.value) return result.value;
   }
   return null;
+}
+
+/** How long a discovery source gets before it is treated as "not this one". */
+const DISCOVERY_SOURCE_WINDOW_MS = 250;
+/** How often a failed pass is retried, and how long the retries last. */
+const DISCOVERY_ATTEMPT_MS = 120;
+const DISCOVERY_DEADLINE_MS = 8_000;
+
+/**
+ * A source that has not answered inside the window is not the source that will
+ * answer, and holding the whole start-up behind it is how a launch spends
+ * seconds waiting on the slowest of three lookups instead of the first.
+ */
+function withinWindow<T>(promise: Promise<T | null>): Promise<T | null> {
+  return Promise.race([
+    promise.catch(() => null),
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), DISCOVERY_SOURCE_WINDOW_MS)),
+  ]);
 }
 
 /**
@@ -126,6 +156,12 @@ export async function readLauncherEndpoint(): Promise<LauncherEndpoint | null> {
  * which is the path that works in chrome mode without a working Neutralino
  * bridge), and finally the dev default — the honest answer only when the agent
  * really is expected on `DEV_DEFAULT_PORT`.
+ *
+ * A launch and a page start at the same time and do not finish in a fixed
+ * order: the launcher starts the agent, the agent writes its record when it is
+ * listening, and the page asks when it has rendered. So a miss is retried
+ * briefly rather than answered with the default, and the two record sources run
+ * concurrently so the wait is one lookup deep, not three.
  */
 export async function discoverAgentUrl(): Promise<{ url: string; token?: string }> {
   if (discovered) {
@@ -134,22 +170,29 @@ export async function discoverAgentUrl(): Promise<{ url: string; token?: string 
 
   const Neutralino = typeof window !== "undefined" ? window.Neutralino : undefined;
   const base = typeof window !== "undefined" ? window.NL_PATH : undefined;
-  if (Neutralino?.filesystem && base) {
+  const shellRecord = async (): Promise<LauncherEndpoint | null> => {
+    if (!Neutralino?.filesystem || !base) return null;
     try {
-      const raw = await Neutralino.filesystem.readFile(`${base}/${AGENT_INFO_FILE}`);
-      const info = JSON.parse(raw) as { port?: number; token?: string };
-      if (typeof info.port === "number" && info.port > 0) {
-        const token = info.token || (typeof sessionStorage !== "undefined" ? sessionStorage.getItem("actor0.agentToken") ?? undefined : undefined);
-        return { url: `ws://127.0.0.1:${info.port}`, ...(token ? { token } : {}) };
-      }
+      const info = JSON.parse(await Neutralino.filesystem.readFile(`${base}/${AGENT_INFO_FILE}`)) as LauncherEndpoint;
+      return parseLauncherEndpoint(info);
     } catch {
-      // No shell record: try the other sources.
+      return null;
     }
-  }
+  };
 
-  const launched = await readLauncherEndpoint();
-  if (launched) {
-    return { url: `ws://127.0.0.1:${launched.port}`, ...(launched.token ? { token: launched.token } : {}) };
+  const deadline = Date.now() + DISCOVERY_DEADLINE_MS;
+  for (;;) {
+    const settled = await Promise.allSettled(
+      [shellRecord(), readLauncherEndpoint()].map((p) => withinWindow(p)),
+    );
+    for (const result of settled) {
+      if (result.status !== "fulfilled" || !result.value) continue;
+      const endpoint = result.value;
+      const token = endpoint.token || (typeof sessionStorage !== "undefined" ? sessionStorage.getItem("actor0.agentToken") ?? undefined : undefined);
+      return { url: `ws://127.0.0.1:${endpoint.port}`, ...(token ? { token } : {}) };
+    }
+    if (Date.now() >= deadline) break;
+    await new Promise((resolve) => setTimeout(resolve, DISCOVERY_ATTEMPT_MS));
   }
 
   const envPort = typeof import.meta !== "undefined" ? import.meta.env?.VITE_AGENT_PORT : undefined;

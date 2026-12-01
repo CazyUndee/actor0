@@ -102,19 +102,27 @@ function stripNativeFrame() {
 
 async function main() {
   const mode = process.argv.includes("--window") ? "window" : "chrome";
-  const { port } = await startAgent();
 
-  // Tell the UI which shell mode is active so it can load the Neutralino client
-  // correctly (window mode needs the client for native APIs; chrome mode must not
-  // load it against an empty token or the page is replaced with an error).
+  // Everything that can happen at once, happens at once. The window and the
+  // agent share no work: the shell is what a person is waiting to see, and it
+  // used to be spawned only after the agent had reported a port, so the whole
+  // agent boot sat in front of the first frame. The port file lands when the
+  // agent is listening, and the page retries discovery for a few seconds (see
+  // discoverAgentUrl), so either order is safe.
+  //
+  // Tell the UI which shell mode is active *before* the window exists, so it can
+  // load the Neutralino client correctly (window mode needs the client for native
+  // APIs; chrome mode must not load it against an empty token or the page is
+  // replaced with an error).
   await writeFile(shellModeFile, JSON.stringify({ mode }), "utf8");
-
   // Remove stale auth info so we never publish a previous instance's token.
   await rm(authInfoFile, { force: true }).catch(() => {});
 
-  // The UI discovers the agent via the port file we just wrote. Chrome mode is
-  // the default because window mode (WebView2) segfaults intermittently on some
-  // machines; pass --window for the frameless native shell when it is stable.
+  const agent = startAgent();
+
+  // Chrome mode is the default because window mode (WebView2) segfaults
+  // intermittently on some machines; pass --window for the frameless native
+  // shell when it is stable.
   const neu = spawn(
     neuExe,
     [
@@ -138,6 +146,9 @@ async function main() {
     }
   );
   children.add(neu);
+
+  // Reported after the window is already on its way, never before it.
+  const { port } = await agent;
 
 
   // No native frame (see stripNativeFrame): the client area is the whole

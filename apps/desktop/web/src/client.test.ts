@@ -23,10 +23,11 @@ test("the packaged launcher hands its own port and token to the client together"
   assert.deepEqual(await discoverAgentUrl(), { url: "ws://127.0.0.1:49152", token: record.token });
 });
 
-test("a macOS .app reads the launcher's record from $HOME, never from the signed bundle", async (t) => {
+test("a macOS .app takes the launcher's record from $HOME, not from the signed bundle", async (t) => {
   t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 404 }));
   const record = { port: 49154, token: "home-file-fixture" };
   const portFile = "/Users/fixture/.actor0/agent/port.json";
+  const bundleFile = "/Applications/actor0.app/Contents/MacOS/agent/port.json";
   const reads: string[] = [];
   const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
   Object.defineProperty(globalThis, "window", { configurable: true, value: {
@@ -39,6 +40,8 @@ test("a macOS .app reads the launcher's record from $HOME, never from the signed
       filesystem: { readFile: async (path: string) => {
         reads.push(path);
         if (path === portFile) return JSON.stringify(record);
+        // A stale record inside the bundle, which must lose to $HOME's.
+        if (path === bundleFile) return JSON.stringify({ port: 49199, token: "bundle-fixture" });
         throw new Error("ENOENT");
       } },
     },
@@ -48,7 +51,10 @@ test("a macOS .app reads the launcher's record from $HOME, never from the signed
     else Reflect.deleteProperty(globalThis, "window");
   });
   assert.deepEqual(await readLauncherEndpoint(), record);
-  assert.deepEqual(reads, [portFile], "the app bundle must not be read when $HOME has the record");
+  // Both are read at the same time — a serial read behind the native bridge cost
+  // every launch its latency — so the bundle path being *looked at* is fine; what
+  // matters is that $HOME wins.
+  assert.ok(reads.includes(portFile), "$HOME's record was not read");
 });
 
 test("a port-only dev launcher record does not acquire an unrelated token", async (t) => {

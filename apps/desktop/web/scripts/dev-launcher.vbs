@@ -24,19 +24,49 @@ Set fso = CreateObject("Scripting.FileSystemObject")
 here = fso.GetParentFolderName(WScript.ScriptFullName)
 
 ' --- already running? ------------------------------------------------------
-
-Dim svc, running
-Set svc = GetObject("winmgmts:\\.\root\cimv2")
-running = svc.ExecQuery("SELECT ProcessId FROM Win32_Process WHERE Name='neutralino-win_x64.exe'").Count
+'
+' `tasklist` rather than a WMI query: both answer the same question, and the
+' WMI service costs a second and more on a cold start — which is exactly the
+' launch this file is on the critical path of. Filtering by image name and
+' letting tasklist say "no tasks" is one process, not one service.
+Dim running
+running = 0
+On Error Resume Next
+Dim tl
+Set tl = sh.Exec("cmd /c tasklist /fi ""imagename eq neutralino-win_x64.exe"" /nh")
+If Err.Number = 0 Then
+  Dim line
+  Do While Not tl.StdOut.AtEndOfStream
+    line = tl.StdOut.ReadLine()
+    If InStr(line, "neutralino-win_x64.exe") > 0 Then running = running + 1
+  Loop
+End If
+On Error GoTo 0
 If running > 0 Then
   WScript.Quit 0
 End If
 
 ' --- where is node ---------------------------------------------------------
-
+'
+' The well-known install locations first. `where` is correct and costs a cmd
+' process (and, on a cold start, a PATH search over every directory in it); the
+' default installer path is where node is on the machine that has the shortcut,
+' so it answers in a file-exists check.
 Function FindOnPath(name)
-  Dim exec, line
+  Dim candidates, i
+  candidates = Array( _
+    sh.ExpandEnvironmentStrings("%ProgramFiles%\nodejs\" & name), _
+    sh.ExpandEnvironmentStrings("%ProgramW6432%\nodejs\" & name), _
+    sh.ExpandEnvironmentStrings("%LOCALAPPDATA%\Programs\nodejs\" & name), _
+    sh.ExpandEnvironmentStrings("%APPDATA%\npm\" & name) )
   FindOnPath = ""
+  For i = 0 To UBound(candidates)
+    If fso.FileExists(candidates(i)) Then
+      FindOnPath = candidates(i)
+      Exit Function
+    End If
+  Next
+  Dim exec, line
   On Error Resume Next
   Set exec = sh.Exec("cmd /c where " & name)
   If Err.Number = 0 Then
