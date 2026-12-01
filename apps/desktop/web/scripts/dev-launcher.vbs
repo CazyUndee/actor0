@@ -25,34 +25,42 @@ here = fso.GetParentFolderName(WScript.ScriptFullName)
 
 ' --- already running? ------------------------------------------------------
 '
-' `tasklist` rather than a WMI query: both answer the same question, and the
-' WMI service costs a second and more on a cold start — which is exactly the
-' launch this file is on the critical path of. Filtering by image name and
-' letting tasklist say "no tasks" is one process, not one service.
+' A shell process is not the same thing as a window. A launch killed halfway
+' leaves `neutralino-win_x64.exe` running with no window at all, and a check that
+' asks "is the process there?" then answers "already running" and quits silently
+' — so the next clicks on the shortcut do nothing. That is what "it just does not
+' appear" is.
 '
-' Hidden, through a file: `WScript.Shell.Exec` runs its child with a visible
-' console, so the obvious version of this flashes a command prompt at every
-' launch — the one a person sees before the app appears. `Run(..., 0, True)` uses
-' SW_HIDE and waits, and the answer comes back through a temp file, which costs
-' one write and no window.
-Dim running, listFile, listOut, q
-running = 0
-q = Chr(34)
-listFile = fso.GetSpecialFolder(2).Path & "\actor0-tasklist.txt"
+' So the question is asked about the *window*: `AppActivate` looks for a window
+' whose title starts with ours, which is a single window-message call and costs
+' nothing. When it finds one, this is a second launch and the window is brought
+' forward, which is also what a person clicking the shortcut a second time wants.
+' When it does not, the app starts — no process list, no kill, and nothing that
+' can mistake a windowless leftover for a running app.
+'
+' It deliberately does not clean up the leftover: matching `neutralino-win_x64`
+' by image name also matches any *other* Neutralino app on the machine, and our
+' own shell can appear as more than one row, so a "kill the windowless ones" rule
+' is a rule that can kill the window somebody is waiting for.
+Dim logFile, log, t0
+logFile = fso.GetSpecialFolder(2).Path & "\actor0-launch.log"
+Set log = fso.CreateTextFile(logFile, True)
+t0 = Timer
+log.WriteLine "t=0ms launcher start"
+
+Dim alreadyOpen
 On Error Resume Next
-sh.Run "cmd /c tasklist /fi " & q & "imagename eq neutralino-win_x64.exe" & q & " /nh > " & q & listFile & q, 0, True
-If fso.FileExists(listFile) Then
-  Set listOut = fso.OpenTextFile(listFile, 1, False)
-  Do While Not listOut.AtEndOfStream
-    If InStr(listOut.ReadLine(), "neutralino-win_x64.exe") > 0 Then running = running + 1
-  Loop
-  listOut.Close
-  fso.DeleteFile listFile, True
-End If
+alreadyOpen = sh.AppActivate("actor0")
+If Err.Number <> 0 Then alreadyOpen = False
 On Error GoTo 0
-If running > 0 Then
+log.WriteLine "t=" & Int((Timer - t0) * 1000) & "ms appActivate=" & alreadyOpen
+If alreadyOpen Then
+  log.Close
   WScript.Quit 0
 End If
+
+Dim q
+q = Chr(34)
 
 ' --- where is node ---------------------------------------------------------
 '
@@ -96,10 +104,13 @@ If nodeExe = "" Then
   End If
 End If
 If nodeExe = "" Then
+  log.WriteLine "t=" & Int((Timer - t0) * 1000) & "ms node not found"
+  log.Close
   MsgBox "actor0: node.exe was not found on PATH, so the dev copy cannot start." & vbCrLf & _
          "Install Node, or run `node scripts/run.mjs --window` from the project.", 16, "actor0"
   WScript.Quit 1
 End If
+log.WriteLine "t=" & Int((Timer - t0) * 1000) & "ms node=" & nodeExe
 
 ' --- start it --------------------------------------------------------------
 
@@ -109,3 +120,7 @@ sh.CurrentDirectory = fso.GetParentFolderName(here)
 ' as the window is open, and a shortcut that waits would keep a process around
 ' for the whole session.
 sh.Run command, 0, False
+log.WriteLine "t=" & Int((Timer - t0) * 1000) & "ms run.mjs started"
+' The launcher's own job ends here: run.mjs starts the agent and the window, so
+' anything after this line in the log is run.mjs' report, not this file's.
+log.Close
