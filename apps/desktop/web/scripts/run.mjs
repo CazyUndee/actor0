@@ -40,6 +40,10 @@ async function startAgent() {
     cwd: web,
     stdio: ["ignore", "pipe", "pipe"],
     env: { ...process.env },
+    // Without this the child is a console application with no console to
+    // inherit (the launcher started us hidden), so Windows *allocates* one and
+    // a command prompt flashes on screen at every launch.
+    windowsHide: true,
   });
   children.add(child);
   child.on("exit", (code, signal) => {
@@ -142,7 +146,12 @@ async function main() {
     ],
     {
       cwd: web,
+      // Same reason as the agent's spawn: stdio inherited from a hidden parent
+      // is not a console, so the shell's own console window would appear and
+      // then be hidden by Neutralino a moment later — the "command prompt
+      // flashes, then the app window" that a launch looks like.
       stdio: "inherit",
+      windowsHide: true,
     }
   );
   children.add(neu);

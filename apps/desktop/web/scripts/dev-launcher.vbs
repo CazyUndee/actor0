@@ -29,17 +29,25 @@ here = fso.GetParentFolderName(WScript.ScriptFullName)
 ' WMI service costs a second and more on a cold start — which is exactly the
 ' launch this file is on the critical path of. Filtering by image name and
 ' letting tasklist say "no tasks" is one process, not one service.
-Dim running
+'
+' Hidden, through a file: `WScript.Shell.Exec` runs its child with a visible
+' console, so the obvious version of this flashes a command prompt at every
+' launch — the one a person sees before the app appears. `Run(..., 0, True)` uses
+' SW_HIDE and waits, and the answer comes back through a temp file, which costs
+' one write and no window.
+Dim running, listFile, listOut, q
 running = 0
+q = Chr(34)
+listFile = fso.GetSpecialFolder(2).Path & "\actor0-tasklist.txt"
 On Error Resume Next
-Dim tl
-Set tl = sh.Exec("cmd /c tasklist /fi ""imagename eq neutralino-win_x64.exe"" /nh")
-If Err.Number = 0 Then
-  Dim line
-  Do While Not tl.StdOut.AtEndOfStream
-    line = tl.StdOut.ReadLine()
-    If InStr(line, "neutralino-win_x64.exe") > 0 Then running = running + 1
+sh.Run "cmd /c tasklist /fi " & q & "imagename eq neutralino-win_x64.exe" & q & " /nh > " & q & listFile & q, 0, True
+If fso.FileExists(listFile) Then
+  Set listOut = fso.OpenTextFile(listFile, 1, False)
+  Do While Not listOut.AtEndOfStream
+    If InStr(listOut.ReadLine(), "neutralino-win_x64.exe") > 0 Then running = running + 1
   Loop
+  listOut.Close
+  fso.DeleteFile listFile, True
 End If
 On Error GoTo 0
 If running > 0 Then
@@ -51,7 +59,8 @@ End If
 ' The well-known install locations first. `where` is correct and costs a cmd
 ' process (and, on a cold start, a PATH search over every directory in it); the
 ' default installer path is where node is on the machine that has the shortcut,
-' so it answers in a file-exists check.
+' so it answers in a file-exists check — and a file-exists check does not flash a
+' console the way Exec does.
 Function FindOnPath(name)
   Dim candidates, i
   candidates = Array( _
@@ -66,11 +75,15 @@ Function FindOnPath(name)
       Exit Function
     End If
   Next
-  Dim exec, line
+  Dim outFile, exec, line
+  outFile = fso.GetSpecialFolder(2).Path & "\actor0-where.txt"
   On Error Resume Next
-  Set exec = sh.Exec("cmd /c where " & name)
-  If Err.Number = 0 Then
-    line = exec.StdOut.ReadLine()
+  sh.Run "cmd /c where " & name & " > " & q & outFile & q, 0, True
+  If fso.FileExists(outFile) Then
+    Set exec = fso.OpenTextFile(outFile, 1, False)
+    If Not exec.AtEndOfStream Then line = exec.ReadLine()
+    exec.Close
+    fso.DeleteFile outFile, True
     If Not IsEmpty(line) And Len(Trim(line)) > 0 Then FindOnPath = Trim(line)
   End If
   On Error GoTo 0
