@@ -54,7 +54,12 @@ param(
   # How long to keep looking for the window. The packaged launcher starts this
   # before it starts the agent, so it has to outlast agent start plus window
   # creation; anything shorter silently loses the race on a slow machine.
-  [int]$Seconds = 30
+  [int]$Seconds = 30,
+  # Bring an already-running window back instead of stripping its frame. A
+  # second launch uses this: the launcher finds the window and quits, but
+  # *activating* a minimized window leaves it minimized, so the shortcut answers
+  # a click with nothing on screen.
+  [switch]$Restore
 )
 
 Add-Type -TypeDefinition @'
@@ -64,6 +69,8 @@ public class Frameless {
   [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int i);
   [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr h, int i, int v);
   [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr h, int a, ref int v, int s);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
 }
 '@
 
@@ -80,6 +87,22 @@ $DWMWA_COLOR_NONE = [int]0xFFFFFFFE
 # `neutralino-win_x64.exe` in dev; both carry a main window and nothing else
 # on the machine does under those names.
 $deadline = (Get-Date).AddSeconds($Seconds)
+if ($Restore) {
+  # Restore *every* window titled actor0 rather than the first one found: a stale
+  # instance and the live one can both exist, and restoring the visible one while
+  # a minimized one is what the click was meant for answers nothing.
+  $restored = 0
+  Get-Process -ErrorAction SilentlyContinue |
+    Where-Object { $_.ProcessName -match '^(actor0|neutralino)' -and $_.MainWindowHandle -ne 0 } |
+    ForEach-Object {
+      # SW_RESTORE (9) un-minimises and activates; SetForegroundWindow puts it
+      # in front when another window has the focus.
+      [Frameless]::ShowWindow($_.MainWindowHandle, 9) | Out-Null
+      [Frameless]::SetForegroundWindow($_.MainWindowHandle) | Out-Null
+      $restored++
+    }
+  if ($restored -gt 0) { exit 0 } else { exit 1 }
+}
 while ((Get-Date) -lt $deadline) {
   $app = Get-Process -ErrorAction SilentlyContinue |
     Where-Object { $_.MainWindowHandle -ne 0 -and $_.ProcessName -match '^(actor0|neutralino)' } |

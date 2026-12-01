@@ -42,25 +42,60 @@ here = fso.GetParentFolderName(WScript.ScriptFullName)
 ' by image name also matches any *other* Neutralino app on the machine, and our
 ' own shell can appear as more than one row, so a "kill the windowless ones" rule
 ' is a rule that can kill the window somebody is waiting for.
-Dim logFile, log, t0
+Dim logFile, log, t0, q
 logFile = fso.GetSpecialFolder(2).Path & "\actor0-launch.log"
+q = Chr(34)
 Set log = fso.CreateTextFile(logFile, True)
 t0 = Timer
 log.WriteLine "t=0ms launcher start"
 
-Dim alreadyOpen
+Dim alreadyOpen, listOut
 On Error Resume Next
 alreadyOpen = sh.AppActivate("actor0")
 If Err.Number <> 0 Then alreadyOpen = False
 On Error GoTo 0
 log.WriteLine "t=" & Int((Timer - t0) * 1000) & "ms appActivate=" & alreadyOpen
 If alreadyOpen Then
+  sh.Run "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File " & q & here & "\win-frameless.ps1" & q & " -Restore", 0, False
   log.Close
   WScript.Quit 0
 End If
 
-Dim q
-q = Chr(34)
+' AppActivate answers False for a *minimized* window, so the check above is not
+' the whole question: a minimized app would look absent and this file would start
+' a second instance beside it, with a second agent. The launcher's own port file
+' is the cheap second opinion — run.mjs deletes it when the window closes, so its
+' presence means an app is (or just was) running, and the pid inside says whether
+' that is still true.
+Dim portFile2, agentAlive, portText, pidMatch, pidFound, pidText, pidFile
+portFile2 = here & "\..\resources\app\agent-port.json"
+agentAlive = False
+On Error Resume Next
+If fso.FileExists(portFile2) Then
+  Set listOut = fso.OpenTextFile(portFile2, 1, False)
+  portText = listOut.ReadAll()
+  listOut.Close
+  Set pidMatch = New RegExp
+  pidMatch.Pattern = """pid""" & "\s*:\s*(\d+)"
+  If pidMatch.Test(portText) Then
+    Set pidFound = pidMatch.Execute(portText)
+    pidText = pidFound.Item(0).SubMatches.Item(0)
+    pidFile = fso.GetSpecialFolder(2).Path & "\actor0-pid.txt"
+    fso.DeleteFile pidFile, True
+    sh.Run "cmd /c tasklist /fi " & q & "pid eq " & pidText & q & " /nh > " & q & pidFile & q, 0, True
+    Set listOut = fso.OpenTextFile(pidFile, 1, False)
+    If InStr(listOut.ReadAll(), "node.exe") > 0 Then agentAlive = True
+    listOut.Close
+    fso.DeleteFile pidFile, True
+  End If
+End If
+On Error GoTo 0
+log.WriteLine "t=" & Int((Timer - t0) * 1000) & "ms live agent record=" & agentAlive
+If agentAlive Then
+  sh.Run "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File " & q & here & "\win-frameless.ps1" & q & " -Restore", 0, False
+  log.Close
+  WScript.Quit 0
+End If
 
 ' --- where is node ---------------------------------------------------------
 '
