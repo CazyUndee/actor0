@@ -32,7 +32,7 @@ export type AgentInfo = {
   /** Whether the filesystem backend enforces the shell's scopes (false = unrestricted node:fs). */
   scoped: boolean;
   /** What `shell` will run, in one clause. */
-  shell: string;
+  shell?: string;
   platform: NodeJS.Platform;
 };
 
@@ -113,7 +113,7 @@ export type TurnFinished = {
 
 /** The agent's call surface. Every entry is a real implementation. */
 export type AgentMethods = {
-  "agent.hello": (params: undefined) => Promise<AgentInfo>;
+  "agent.hello": (params: { includeShell?: boolean } | undefined) => Promise<AgentInfo>;
   "config.get": (params: undefined) => Promise<ConfigSnapshot>;
   "provider.activate": (params: { name: string | null }) => Promise<ConfigSnapshot>;
   "provider.add": (params: { entry: Omit<NamedProvider, "name"> & { name?: string } }) => Promise<ConfigSnapshot>;
@@ -143,7 +143,7 @@ export type AgentMethods = {
   "session.branch": (params: { fromIndex: number }) => Promise<{ id: string; messages: unknown[] }>;
   "session.delete": (params: { ids: string[] }) => Promise<{ deleted: string[]; missing: string[] }>;
   /** The current transcript, so a UI that (re)connects can rebuild its view. */
-  "conversation.get": (params: undefined) => Promise<{ sessionId: string; messages: unknown[] }>;
+  "conversation.get": (params: undefined) => Promise<{ sessionId: string; messages: unknown[]; title?: string }>;
   "usage.get": (params: { period: "day" | "week" | "month" | "all" }) => Promise<UsageSnapshot>;
   "mcp.status": (params: undefined) => Promise<McpStatus>;
   "turn.send": (params: { input: string }) => Promise<{ turnId: string }>;

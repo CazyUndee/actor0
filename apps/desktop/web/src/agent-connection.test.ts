@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, it } from "node:test";
-import { AgentClient, DEV_DEFAULT_PORT, discoverAgentUrl, setDiscoveredEndpoint } from "./client";
+import { AgentClient, DEV_DEFAULT_PORT, discoverAgentUrl } from "./client";
 
 /**
  * Can the UI actually reach an agent? This is the test that answers it.
@@ -121,11 +121,10 @@ it("the dev default is an uncommon port, so a fresh checkout cannot meet someone
   }
 });
 
-it("reaches a live agent on the port it reported, and makes a real call", { timeout: SUITE_TIMEOUT_MS }, async () => {
+it("reaches a live agent on the port it reported, and makes a real call", { timeout: SUITE_TIMEOUT_MS }, async (t) => {
   assert.ok(agent, "the agent started");
-  // The hand-off main.tsx performs after watching the agent's stdout. The token
-  // travels with the port, because the agent refuses a socket without it.
-  setDiscoveredEndpoint({ port: agent.port, token: TOKEN });
+  const record = { port: agent.port, token: TOKEN };
+  t.mock.method(globalThis, "fetch", async () => Response.json(record));
   assert.deepEqual(await discoverAgentUrl(), { url: `ws://127.0.0.1:${agent.port}`, token: TOKEN });
 
   const states: string[] = [];
@@ -137,6 +136,38 @@ it("reaches a live agent on the port it reported, and makes a real call", { time
     assert.match(hello.version, /^\d+\.\d+\.\d+$/);
     assert.equal(hello.bridge, "node", "a headless agent uses its own filesystem bridge");
     assert.equal(hello.platform, process.platform);
+  } finally {
+    client.close();
+  }
+});
+
+it("connects on retry when a packaged launch publishes its record late", { timeout: 15_000 }, async (t) => {
+  assert.ok(agent);
+  const port = agent.port;
+  let recordReady = false;
+  t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 404 }));
+  Object.defineProperty(globalThis, "window", { configurable: true, value: {
+    NL_MODE: "window",
+    NL_OS: "Windows",
+    NL_PATH: "fixture",
+    Neutralino: { filesystem: { readFile: async () => {
+      if (!recordReady) throw new Error("not ready");
+      return JSON.stringify({ port, token: TOKEN });
+    } } },
+  } });
+  t.after(() => Reflect.deleteProperty(globalThis, "window"));
+  let resolve!: () => void;
+  const ready = new Promise<void>((done) => { resolve = done; });
+  const client = new AgentClient({ reconnectDelayMs: 10, onState: (state) => {
+    if (state === "open") resolve();
+  } });
+  try {
+    await assert.rejects(client.connect(), /Waiting for the local agent/);
+    recordReady = true;
+    await ready;
+    const info = await client.call("agent.hello", { includeShell: false });
+    assert.match(info.version, /^\d+\.\d+\.\d+$/);
+    assert.equal(info.shell, undefined);
   } finally {
     client.close();
   }

@@ -11,8 +11,8 @@ import type { AgentCalls, AgentCallName, AgentNotification } from "./protocol";
  * The connection is *found*, not configured, and it is found in the one place
  * that works in all three environments the UI runs in:
  *
- *   - inside the app, the shell wrote the agent's port beside Neutralino's own
- *     auth file, and the UI reads it with the native filesystem API;
+ *   - a launcher publishes the port, served in dev or read via native IPC
+ *     in an installed app;
  *   - under `vite dev`, there is no shell, so the dev default is used and the
  *     agent is started by hand with the same port;
  *   - in a test, an explicit URL is passed in.
@@ -49,17 +49,7 @@ type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => vo
  */
 export const DEV_DEFAULT_PORT = 4143;
 
-/** Where the shell records the agent's port and token, beside its own auth file. */
-export const AGENT_INFO_FILE = ".tmp/agent.json";
-
 type LauncherEndpoint = { port: number; token?: string };
-
-/** Keep the port and its credential together across the boot → client handoff. */
-let discovered: LauncherEndpoint | undefined;
-
-export function setDiscoveredEndpoint(endpoint: LauncherEndpoint): void {
-  discovered = endpoint;
-}
 
 function parseLauncherEndpoint(info: unknown): LauncherEndpoint | null {
   if (!info || typeof info !== "object" || !("port" in info)) return null;
@@ -90,114 +80,70 @@ async function readHomeLauncherState(): Promise<LauncherEndpoint | null> {
   }
 }
 
-/**
- * The launcher's record beside the executable (`NL_PATH/agent/port.json`), or in
- * `$HOME/.actor0/agent/port.json` where the app is a signed bundle.
- *
- * The two locations are raced, not tried in turn: on a cold start the native
- * filesystem bridge takes a few hundred milliseconds to come up, and a serial
- * read behind it added that latency to *every* launch before the HTTP record
- * was even attempted. The order below is a preference among answers that arrive
- * at about the same time, not a sequence.
- */
-export async function readLauncherEndpoint(): Promise<LauncherEndpoint | null> {
-  const served = (async (): Promise<LauncherEndpoint | null> => {
-    try {
-      const res = await fetch("/agent-port.json", { cache: "no-store" });
-      if (!res.ok) return null;
-      return parseLauncherEndpoint(await res.json());
-    } catch {
-      return null;
-    }
-  })();
-
-  const beside = (async (): Promise<LauncherEndpoint | null> => {
-    const filesystem = typeof window !== "undefined" ? window.Neutralino?.filesystem : undefined;
-    if (!filesystem || !window.NL_PATH) return null;
-    try {
-      return parseLauncherEndpoint(JSON.parse(await filesystem.readFile(`${window.NL_PATH}/agent/port.json`)));
-    } catch {
-      return null;
-    }
-  })();
-
-  const fromHome = readHomeLauncherState();
-  const settled = await Promise.allSettled([fromHome, beside, served].map((p) => withinWindow(p)));
-  for (const result of settled) {
-    if (result.status === "fulfilled" && result.value) return result.value;
+async function readServedEndpoint(signal: AbortSignal): Promise<LauncherEndpoint | null> {
+  try {
+    const res = await fetch("/agent-port.json", { cache: "no-store", signal });
+    return res.ok ? parseLauncherEndpoint(await res.json()) : null;
+  } catch {
+    return null;
   }
-  return null;
 }
 
-/** How long a discovery source gets before it is treated as "not this one". */
-const DISCOVERY_SOURCE_WINDOW_MS = 250;
-/** How often a failed pass is retried, and how long the retries last. */
-const DISCOVERY_ATTEMPT_MS = 120;
-const DISCOVERY_DEADLINE_MS = 8_000;
-
-/**
- * A source that has not answered inside the window is not the source that will
- * answer, and holding the whole start-up behind it is how a launch spends
- * seconds waiting on the slowest of three lookups instead of the first.
- */
-function withinWindow<T>(promise: Promise<T | null>): Promise<T | null> {
-  return Promise.race([
-    promise.catch(() => null),
-    new Promise<null>((resolve) => setTimeout(() => resolve(null), DISCOVERY_SOURCE_WINDOW_MS)),
-  ]);
+async function readNativeEndpoint(): Promise<LauncherEndpoint | null> {
+  const fromHome = window.NL_OS === "Windows" ? null : await readHomeLauncherState();
+  if (fromHome) return fromHome;
+  const filesystem = window.Neutralino?.filesystem;
+  if (!filesystem || !window.NL_PATH) return null;
+  try {
+    return parseLauncherEndpoint(JSON.parse(await filesystem.readFile(`${window.NL_PATH}/agent/port.json`)));
+  } catch {
+    return null;
+  }
 }
 
-/**
- * Find the agent's endpoint.
- *
- * Sources, in the order they become known and reliable: an endpoint handed to
- * us in-process (freshest), the port file the shell wrote via the native API,
- * the port file a launcher dropped next to the served app (fetchable over HTTP,
- * which is the path that works in chrome mode without a working Neutralino
- * bridge), and finally the dev default — the honest answer only when the agent
- * really is expected on `DEV_DEFAULT_PORT`.
- *
- * A launch and a page start at the same time and do not finish in a fixed
- * order: the launcher starts the agent, the agent writes its record when it is
- * listening, and the page asks when it has rendered. So a miss is retried
- * briefly rather than answered with the default, and the two record sources run
- * concurrently so the wait is one lookup deep, not three.
- */
-export async function discoverAgentUrl(): Promise<{ url: string; token?: string }> {
-  if (discovered) {
-    return { url: `ws://127.0.0.1:${discovered.port}`, ...(discovered.token ? { token: discovered.token } : {}) };
+// The native library queues IPC until its socket opens. Keep one read in flight
+// so retries on a slow boot don't queue another pile of identical native calls.
+let nativeRead: Promise<LauncherEndpoint | null> | undefined;
+
+/** A served dev record or the OS-specific installed launcher's record. */
+export async function readLauncherEndpoint(signal?: AbortSignal): Promise<LauncherEndpoint | null> {
+  const deadline = AbortSignal.timeout(2_000);
+  const attempt = signal ? AbortSignal.any([signal, deadline]) : deadline;
+  if (attempt.aborted) return null;
+  const served = readServedEndpoint(attempt);
+  if (typeof window === "undefined" || !window.Neutralino?.filesystem) return served;
+
+  const native = nativeRead ??= readNativeEndpoint().finally(() => { nativeRead = undefined; });
+  return new Promise((resolve) => {
+    let missing = 0;
+    const finish = (endpoint: LauncherEndpoint | null) => {
+      attempt.removeEventListener("abort", abort);
+      resolve(endpoint);
+    };
+    const abort = () => finish(null);
+    const accept = (endpoint: LauncherEndpoint | null) => {
+      if (endpoint || ++missing === 2) finish(endpoint);
+    };
+    attempt.addEventListener("abort", abort, { once: true });
+    void served.then(accept);
+    void native.then(accept, () => accept(null));
+  });
+}
+
+export async function discoverAgentUrl(signal?: AbortSignal): Promise<{ url: string; token?: string }> {
+  signal?.throwIfAborted();
+  const endpoint = await readLauncherEndpoint(signal);
+  signal?.throwIfAborted();
+  if (endpoint) {
+    return { url: `ws://127.0.0.1:${endpoint.port}`, ...(endpoint.token ? { token: endpoint.token } : {}) };
   }
-
-  const Neutralino = typeof window !== "undefined" ? window.Neutralino : undefined;
-  const base = typeof window !== "undefined" ? window.NL_PATH : undefined;
-  const shellRecord = async (): Promise<LauncherEndpoint | null> => {
-    if (!Neutralino?.filesystem || !base) return null;
-    try {
-      const info = JSON.parse(await Neutralino.filesystem.readFile(`${base}/${AGENT_INFO_FILE}`)) as LauncherEndpoint;
-      return parseLauncherEndpoint(info);
-    } catch {
-      return null;
-    }
-  };
-
-  const deadline = Date.now() + DISCOVERY_DEADLINE_MS;
-  for (;;) {
-    const settled = await Promise.allSettled(
-      [shellRecord(), readLauncherEndpoint()].map((p) => withinWindow(p)),
-    );
-    for (const result of settled) {
-      if (result.status !== "fulfilled" || !result.value) continue;
-      const endpoint = result.value;
-      const token = endpoint.token || (typeof sessionStorage !== "undefined" ? sessionStorage.getItem("actor0.agentToken") ?? undefined : undefined);
-      return { url: `ws://127.0.0.1:${endpoint.port}`, ...(token ? { token } : {}) };
-    }
-    if (Date.now() >= deadline) break;
-    await new Promise((resolve) => setTimeout(resolve, DISCOVERY_ATTEMPT_MS));
+  if (typeof window !== "undefined" && window.NL_MODE === "window") {
+    // A native app must use its launcher's record, not a guessed port that
+    // could be another instance. The client retries discovery on its own.
+    throw new Error("Waiting for the local agent's launcher record…");
   }
-
   const envPort = typeof import.meta !== "undefined" ? import.meta.env?.VITE_AGENT_PORT : undefined;
-  const port = envPort ? Number(envPort) : DEV_DEFAULT_PORT;
-  return { url: `ws://127.0.0.1:${port}` };
+  return { url: `ws://127.0.0.1:${envPort ? Number(envPort) : DEV_DEFAULT_PORT}` };
 }
 
 export class AgentClient {
@@ -205,9 +151,9 @@ export class AgentClient {
   private readonly pending = new Map<string, Pending>();
   private nextId = 1;
   private state: ConnectionState = "closed";
-  private closedByCaller = false;
+  private readonly lifetime = new AbortController();
+  private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly options: AgentClientOptions;
-  private resolvedUrl: { url: string; token?: string } | undefined;
 
   constructor(options: AgentClientOptions = {}) {
     this.options = options;
@@ -221,12 +167,19 @@ export class AgentClient {
     // simply be dead. Re-discovering lets a later attempt pick up the agent
     // that the new launch spawned — pinning the first URL forever is what
     // kept the UI retrying a stale port while a live agent sat elsewhere.
-    this.resolvedUrl = this.options.url
-      ? { url: this.options.url }
-      : await discoverAgentUrl();
-    const url = this.resolvedUrl.token
-      ? `${this.resolvedUrl.url}?token=${encodeURIComponent(this.resolvedUrl.token)}`
-      : this.resolvedUrl.url;
+    const signal = this.lifetime.signal;
+    signal.throwIfAborted();
+    this.setState("connecting");
+    let endpoint: { url: string; token?: string };
+    try {
+      endpoint = this.options.url ? { url: this.options.url } : await discoverAgentUrl(signal);
+      signal.throwIfAborted();
+    } catch (error) {
+      this.setState("closed");
+      this.scheduleReconnect();
+      throw error;
+    }
+    const url = endpoint.token ? `${endpoint.url}?token=${encodeURIComponent(endpoint.token)}` : endpoint.url;
     // Report only host and port: query parameters may contain the launch credential.
     let address = "the local WebSocket endpoint";
     try {
@@ -235,41 +188,50 @@ export class AgentClient {
       /* even a malformed URL should not escape through the error message */
     }
     const failure = () => new Error(`could not reach the agent at ${address}`);
-    this.setState("connecting");
     await new Promise<void>((resolve, reject) => {
       let socket: WebSocket;
       try {
         socket = new WebSocket(url);
       } catch {
         this.setState("closed");
+        this.scheduleReconnect();
         reject(failure());
         return;
       }
       this.socket = socket;
+      const handshake = setTimeout(() => {
+        reject(failure());
+        socket.close();
+      }, 5_000);
       socket.onopen = () => {
+        clearTimeout(handshake);
+        if (signal.aborted) return;
         this.setState("open");
         resolve();
       };
       socket.onerror = () => {
-        // A socket error is always followed by a close; that is where the
-        // reconnect decision belongs, so this only rejects the first attempt.
-        if (this.state === "connecting") reject(failure());
+        // A socket error is followed by close, where the retry is scheduled.
+        clearTimeout(handshake);
+        reject(failure());
       };
       socket.onclose = () => {
+        clearTimeout(handshake);
+        reject(failure());
         this.failPending(new Error("the agent connection closed"));
         this.setState("closed");
-        if (!this.closedByCaller) this.scheduleReconnect();
+        this.scheduleReconnect();
       };
       socket.onmessage = (event) => this.receive(String(event.data));
     });
   }
 
   private scheduleReconnect(): void {
-    const delay = this.options.reconnectDelayMs ?? 1_000;
-    if (delay <= 0) return;
-    setTimeout(() => {
-      if (this.closedByCaller || this.state === "open" || this.state === "connecting") return;
-      void this.connect().catch(() => this.scheduleReconnect());
+    const delay = this.options.reconnectDelayMs ?? 500;
+    if (delay <= 0 || this.lifetime.signal.aborted || this.reconnectTimer !== undefined) return;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = undefined;
+      if (this.lifetime.signal.aborted || this.state !== "closed") return;
+      void this.connect().catch(() => { /* connect and onclose own retries */ });
     }, delay);
   }
 
@@ -316,7 +278,8 @@ export class AgentClient {
   }
 
   close(): void {
-    this.closedByCaller = true;
+    this.lifetime.abort();
+    clearTimeout(this.reconnectTimer);
     this.socket?.close();
     this.socket = undefined;
     this.setState("closed");

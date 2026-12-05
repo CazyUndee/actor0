@@ -117,7 +117,7 @@ async function main(): Promise<void> {
     (agent as unknown as { notify?: (n: unknown) => void }).notify?.({ type: "notice", tone: "warn", text: "native API unavailable; falling back to unrestricted node:fs" });
   }
 
-  log(`[agent] actor0 ${VERSION} ready — cwd=${cwd} bridge=${bridge.kind} shell=${(await agent["agent.hello"]()).shell}`);
+  log(`[agent] actor0 ${VERSION} ready — cwd=${cwd} bridge=${bridge.kind}`);
 
   const shutdown = async (): Promise<void> => {
     agent.dispose();

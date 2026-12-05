@@ -61,6 +61,8 @@ type BarMenu = "session" | "provider" | "model";
 
 export function App() {
   const [connection, setConnection] = useState<ConnectionState>("connecting");
+  const [initialized, setInitialized] = useState(false);
+  const [startupError, setStartupError] = useState<string | null>(null);
   const [agentInfo, setAgentInfo] = useState<AgentInfo | null>(null);
   const [snapshot, setSnapshot] = useState<ConfigSnapshot | null>(null);
   const [conversation, setConversation] = useState<ConversationState>(initialConversation);
@@ -259,8 +261,13 @@ export function App() {
     setOpenMenu(next ? menu : null);
     // A bar menu and a modal panel never coexist; opening the menu dismisses
     // the panel instead of leaving it behind the overlay.
-    if (next) setMode("chat");
-  }, []);
+    if (next) {
+      setMode("chat");
+      // Session summaries currently read the saved transcripts. Do that only
+      // when opening the picker, not twice on every launch.
+      if (menu === "session") void refreshSessions();
+    }
+  }, [refreshSessions]);
 
   // Opening a panel closes any bar menu. Without this the session picker stayed
   // open behind the overlay and was still there when the panel closed.
@@ -287,18 +294,47 @@ export function App() {
   }, [openMenu]);
 
   useEffect(() => {
+    let disposed = false;
+    let generation = 0;
+    async function initialize(): Promise<void> {
+      const opening = generation;
+      try {
+        const [info, config, providerKinds, current] = await Promise.all([
+          // The shell label is cosmetic; resolving it spawns PowerShell on Windows.
+          client.call("agent.hello", { includeShell: false }),
+          client.call("config.get"),
+          client.call("provider.kinds"),
+          client.call("conversation.get"),
+        ]);
+        if (disposed || opening !== generation) return;
+        setAgentInfo(info);
+        setSnapshot(config);
+        setKinds(providerKinds);
+        setSessionId(current.sessionId);
+        setSessionTitle(current.title);
+        setPinned(true);
+        setConversation({ entries: entriesFromMessages(current.messages as never), live: initialConversation().live });
+        setInitialized(true);
+      } catch (error) {
+        if (!disposed && opening === generation) {
+          setStartupError(`Could not load the agent state: ${(error as Error).message}`);
+        }
+      }
+    }
     const client = new AgentClient({
-      // Startup timeline. `performance.now()` is milliseconds from navigation
-      // start, so these three marks say where the wait actually is without a
-      // stopwatch: paint (first-paint/first-contentful-paint, already recorded by
-      // the browser), `agent-open` (the socket is up and the app can ask for
-      // anything), and `agent-ready` (the first snapshot has been rendered).
-      // Read them with performance.getEntriesByType("mark") over CDP.
       onState: (state) => {
+        if (disposed) return;
+        generation++;
         setConnection(state);
-        if (state === "open") performance.mark("agent-open");
+        setInitialized(false);
+        if (state === "open") {
+          performance.mark("agent-open");
+          setStartupError(null);
+          void initialize();
+        }
       },
       onNotification: (notification) => {
+        if (disposed) return;
         switch (notification.type) {
           case "turn.started": {
             setBusy(true);
@@ -355,28 +391,15 @@ export function App() {
       },
     });
     clientRef.current = client;
-    void (async () => {
-      try {
-        await client.connect();
-        setAgentInfo(await client.call("agent.hello"));
-        setSnapshot(await client.call("config.get"));
-        // The sign-in options are data from the agent, which builds them from
-        // the presets in @actor0/providers. A hard-coded list here is how a UI
-        // comes to offer a flow this build does not implement.
-        setKinds(await client.call("provider.kinds"));
-        const current = await client.call("conversation.get");
-        setSessionId(current.sessionId);
-        const currentSummary = (await client.call("session.list")).find((s) => s.id === current.sessionId);
-        setSessionTitle(currentSummary?.title);
-        setSessions(await client.call("session.list"));
-        if (Array.isArray(current.messages) && current.messages.length > 0) {
-          showConversation(entriesFromMessages(current.messages as never));
-        }
-      } catch (error) {
-        setNotice({ tone: "error", text: `Could not reach the agent: ${(error as Error).message}` });
-      }
-    })();
-    return () => client.close();
+    // State is loaded on *every* socket open, including the client's retry.
+    // The initial connect promise alone cannot see a later successful open.
+    void client.connect().catch((error: Error) => {
+      if (!disposed) setStartupError(error.message);
+    });
+    return () => {
+      disposed = true;
+      client.close();
+    };
   }, [refreshConfig, refreshSessions]);
 
   // The reasoning timer: started when reasoning begins streaming into the live
@@ -683,7 +706,7 @@ export function App() {
   const submit = useCallback(async () => {
     const client = clientRef.current;
     const text = draft.trim();
-    if (!client || !text || busy) return;
+    if (!client || !text || busy || !initialized) return;
     const parsed = parseSlash(text);
     if (parsed) {
       await runCommand(parsed.name, parsed.argument);
@@ -700,7 +723,7 @@ export function App() {
       setNotice({ tone: "error", text: (error as Error).message });
       setConversation((state) => withNotice(state, "error", (error as Error).message));
     }
-  }, [blocked, busy, draft, runCommand]);
+  }, [blocked, busy, draft, initialized, runCommand]);
 
   const cancel = useCallback(async () => {
     await clientRef.current?.call("turn.cancel");
@@ -790,12 +813,10 @@ export function App() {
     return () => { cancelled = true; };
   }, [connection]);
 
-  // The end of the startup timeline: the first render that has the agent's
-  // snapshot in it. An effect rather than a render-time call, so this is the
-  // frame *after* the content is on screen, which is what a person sees.
+  // Marks the commit with the full initial state, not just a successful socket.
   useEffect(() => {
-    if (snapshot) performance.mark("agent-ready");
-  }, [snapshot]);
+    if (initialized) performance.mark("agent-ready");
+  }, [initialized]);
 
   const providerLabel = snapshot?.provider?.model ?? snapshot?.config?.model ?? "no provider";
   const providerName = snapshot?.activeProvider ?? "built-in";
@@ -822,7 +843,7 @@ export function App() {
     }
   }, []);
 
-  const bridgeLabel = agentInfo ? `${agentInfo.bridge} · ${agentInfo.shell}` : "";
+  const bridgeLabel = [agentInfo?.bridge, agentInfo?.shell].filter(Boolean).join(" · ");
 
   const statusLine = useMemo(() => {
     if (conversation.live.tool) return `${conversation.live.tool.name} ${conversation.live.tool.target}`;
@@ -1199,10 +1220,11 @@ export function App() {
           </div>
         </div>
 
-        {connection !== "open" ? (
+        {!initialized ? (
           <div className="notices">
-            <div className={`notice ${connection === "closed" ? "error" : "info"}`}>
-              {connection === "closed" ? "Disconnected from the agent — retrying…" : "Connecting to the agent…"}
+            <div className={`notice ${startupError || connection === "closed" ? "error" : "info"}`}>
+              {startupError ?? (connection === "open" ? "Loading the agent state…" :
+                connection === "closed" ? "Disconnected from the agent — retrying…" : "Connecting to the agent…")}
             </div>
           </div>
         ) : null}

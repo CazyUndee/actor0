@@ -238,7 +238,10 @@ describe("configuration over the wire", () => {
     assert.equal(info.version, "9.9.9");
     assert.equal(info.cwd, dir);
     assert.equal(info.bridge, "node");
-    assert.ok(info.shell.length > 0);
+    assert.ok(info.shell);
+    const startup = await agent["agent.hello"]({ includeShell: false });
+    assert.equal(startup.shell, undefined);
+    assert.equal(startup.version, info.version);
   });
 
   it("carries the build number to the title bar, and omits it when unknown", async () => {

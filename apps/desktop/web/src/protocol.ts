@@ -23,7 +23,7 @@ export type AgentInfo = {
   build?: number;
   cwd: string;
   bridge: "neutralino" | "node";
-  shell: string;
+  shell?: string;
   platform: string;
 };
 
@@ -121,7 +121,7 @@ export type AgentNotification =
 
 /** Every call the UI makes. Mirrors the agent's `AgentMethods`. */
 export type AgentCalls = {
-  "agent.hello": () => Promise<AgentInfo>;
+  "agent.hello": (params?: { includeShell?: boolean }) => Promise<AgentInfo>;
   "config.get": () => Promise<ConfigSnapshot>;
   "provider.activate": (params: { name: string | null }) => Promise<ConfigSnapshot>;
   "provider.add": (params: { entry: Omit<NamedProvider, "name"> & { name?: string } }) => Promise<ConfigSnapshot>;
@@ -139,7 +139,7 @@ export type AgentCalls = {
   "session.new": (params: { cwd?: string }) => Promise<{ ok: true }>;
   "session.branch": (params: { fromIndex: number }) => Promise<{ id: string; messages: unknown[] }>;
   "session.delete": (params: { ids: string[] }) => Promise<{ deleted: string[]; missing: string[] }>;
-  "conversation.get": () => Promise<{ sessionId: string; messages: unknown[] }>;
+  "conversation.get": () => Promise<{ sessionId: string; messages: unknown[]; title?: string }>;
   "usage.get": (params: { period: "day" | "week" | "month" | "all" }) => Promise<UsageSnapshot>;
   "mcp.status": () => Promise<McpStatus>;
   "turn.send": (params: { input: string }) => Promise<{ turnId: string }>;

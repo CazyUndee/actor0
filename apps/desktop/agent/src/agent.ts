@@ -159,14 +159,14 @@ export class Agent implements AgentMethods {
 
   // --- introspection -------------------------------------------------------
 
-  async "agent.hello"(): Promise<AgentInfo> {
+  async "agent.hello"(params?: { includeShell?: boolean }): Promise<AgentInfo> {
     return {
       version: this.version,
       ...(this.build === undefined ? {} : { build: this.build }),
       cwd: this.cwd,
       bridge: this.bridge.kind,
       scoped: this.bridge.kind === "neutralino",
-      shell: resolveShell().label,
+      ...(params?.includeShell === false ? {} : { shell: resolveShell().label }),
       platform: process.platform,
     };
   }
@@ -480,8 +480,8 @@ export class Agent implements AgentMethods {
   }
 
   /** The current transcript, for a UI that is (re)connecting. */
-  async "conversation.get"(): Promise<{ sessionId: string; messages: unknown[] }> {
-    return { sessionId: this.session.id, messages: this.messages };
+  async "conversation.get"(): Promise<{ sessionId: string; messages: unknown[]; title?: string }> {
+    return { sessionId: this.session.id, messages: this.messages, ...(this.sessionTitle ? { title: this.sessionTitle } : {}) };
   }
 
   conversation(): ChatMessage[] {

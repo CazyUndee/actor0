@@ -10,7 +10,7 @@
  * catches it and serves it to the UI as a static file.
  */
 import { spawn } from "node:child_process";
-import { mkdir, writeFile, rm, readFile } from "node:fs/promises";
+import { mkdir, writeFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -18,8 +18,6 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const web = path.resolve(here, "..");
 const agentBundle = path.join(web, "resources", "agent", "agent.mjs");
 const servedPortFile = path.join(web, "resources", "app", "agent-port.json");
-const shellModeFile = path.join(web, "resources", "app", "shell-mode.json");
-const authInfoFile = path.join(web, ".tmp", "auth_info.json");
 const neuExe = path.join(web, "bin", "neutralino-win_x64.exe");
 
 const children = new Set();
@@ -36,7 +34,7 @@ process.on("SIGTERM", () => { killAll(); process.exit(143); });
 
 /** Start the agent and resolve with the port it reports on stdout. */
 async function startAgent() {
-  const child = spawn("node", [agentBundle], {
+  const child = spawn(process.execPath, [agentBundle], {
     cwd: web,
     stdio: ["ignore", "pipe", "pipe"],
     env: { ...process.env },
@@ -53,23 +51,28 @@ async function startAgent() {
   child.stderr.on("data", (d) => process.stderr.write(`[agent] ${d}`));
 
   const port = await new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => reject(new Error("agent did not report a port within 15s")), 15_000);
+    // A slow boot can still publish its port. Closing the window kills this
+    // child, so waiting here cannot hold up either the window or its exit.
     let buf = "";
+    let listening = false;
     child.stdout.on("data", (chunk) => {
       const text = String(chunk);
       process.stdout.write(`[agent] ${text}`);
-      buf += text;
-      const m = /"port"\s*:\s*(\d+)/.exec(buf);
-      if (m) { clearTimeout(timeout); resolve(Number(m[1])); }
+      if (listening) return;
+      buf = (buf + text).slice(-4_096);
+      const m = /"port"\s*:\s*(\d+)\s*\}/.exec(buf);
+      if (m) {
+        listening = true;
+        resolve(Number(m[1]));
+      }
     });
-    child.on("error", (err) => { clearTimeout(timeout); reject(err); });
-    child.on("exit", (code) => { clearTimeout(timeout); reject(new Error(`agent exited early (code=${code})`)); });
+    child.once("error", reject);
+    child.once("exit", (code) => reject(new Error(`agent exited early (code=${code})`)));
   });
 
   await mkdir(path.dirname(servedPortFile), { recursive: true });
   await writeFile(servedPortFile, JSON.stringify({ port, pid: child.pid }), "utf8");
   console.log(`[run] agent ready on ws://127.0.0.1:${port} (wrote ${path.relative(web, servedPortFile)})`);
-  return { child, port };
 }
 
 /**
@@ -107,20 +110,9 @@ function stripNativeFrame() {
 async function main() {
   const mode = process.argv.includes("--window") ? "window" : "chrome";
 
-  // Everything that can happen at once, happens at once. The window and the
-  // agent share no work: the shell is what a person is waiting to see, and it
-  // used to be spawned only after the agent had reported a port, so the whole
-  // agent boot sat in front of the first frame. The port file lands when the
-  // agent is listening, and the page retries discovery for a few seconds (see
-  // discoverAgentUrl), so either order is safe.
-  //
-  // Tell the UI which shell mode is active *before* the window exists, so it can
-  // load the Neutralino client correctly (window mode needs the client for native
-  // APIs; chrome mode must not load it against an empty token or the page is
-  // replaced with an error).
-  await writeFile(shellModeFile, JSON.stringify({ mode }), "utf8");
-  // Remove stale auth info so we never publish a previous instance's token.
-  await rm(authInfoFile, { force: true }).catch(() => {});
+  // Do not let a stale endpoint from an interrupted launch win discovery.
+  // Neutralino serves its own globals; no launcher token relay is needed.
+  await rm(servedPortFile, { force: true });
 
   const agent = startAgent();
 
@@ -156,10 +148,6 @@ async function main() {
   );
   children.add(neu);
 
-  // Reported after the window is already on its way, never before it.
-  const { port } = await agent;
-
-
   // No native frame (see stripNativeFrame): the client area is the whole
   // window, so the app's own surfaces are the only borders.
   if (mode === "window") {
@@ -168,35 +156,9 @@ async function main() {
     });
   }
 
-  // Neutralino writes its auth info once the server is up; expose the token so
-  // the page can connect the client library in window mode even when injection
-  // does not run (without this, window controls and dragging APIs are no-ops).
-  void (async () => {
-    const deadline = Date.now() + 10_000;
-    while (Date.now() < deadline) {
-      try {
-        const raw = await readFile(authInfoFile, "utf8");
-        const auth = JSON.parse(raw);
-        // A token is only published when it plausibly belongs to *this*
-        // server: the connect token is the per-run half of nlToken. rm()
-        // before the spawn already removed any previous run's file; this
-        // guard is the second line of defence against publishing a stale
-        // session — the exact bug that showed as NE_CL_IVCTOKN.
-        if (
-          auth.nlToken && auth.nlPort && auth.nlConnectToken &&
-          auth.nlToken.endsWith(auth.nlConnectToken)
-        ) {
-          await writeFile(shellModeFile, JSON.stringify({ mode, nlToken: auth.nlToken, nlPort: auth.nlPort, nlConnectToken: auth.nlConnectToken }), "utf8");
-          return;
-        }
-      } catch { /* not written yet */ }
-      await new Promise((r) => setTimeout(r, 200));
-    }
-  })();
   neu.on("exit", async (code) => {
     children.delete(neu);
     await rm(servedPortFile, { force: true }).catch(() => {});
-    await rm(shellModeFile, { force: true }).catch(() => {});
     killAll();
     process.exit(code ?? 0);
   });
@@ -206,7 +168,8 @@ async function main() {
     process.exit(1);
   });
 
-  console.log(`[run] Neutralino launched (${mode} mode). Agent on ${port}. Close the window to exit.`);
+  console.log(`[run] Neutralino launched (${mode} mode). Close the window to exit.`);
+  await agent.catch((error) => console.error(`[run] agent startup failed: ${error.message}`));
 }
 
 main().catch((err) => {

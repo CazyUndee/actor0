@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { AgentClient, discoverAgentUrl, readLauncherEndpoint, setDiscoveredEndpoint } from "./client";
+import { AgentClient, discoverAgentUrl, readLauncherEndpoint } from "./client";
 
 test("the packaged launcher hands its own port and token to the client together", async (t) => {
   t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 404 }));
@@ -19,7 +19,6 @@ test("the packaged launcher hands its own port and token to the client together"
   });
   const endpoint = await readLauncherEndpoint();
   assert.ok(endpoint);
-  setDiscoveredEndpoint(endpoint);
   assert.deepEqual(await discoverAgentUrl(), { url: "ws://127.0.0.1:49152", token: record.token });
 });
 
@@ -51,15 +50,29 @@ test("a macOS .app takes the launcher's record from $HOME, not from the signed b
     else Reflect.deleteProperty(globalThis, "window");
   });
   assert.deepEqual(await readLauncherEndpoint(), record);
-  // Both are read at the same time — a serial read behind the native bridge cost
-  // every launch its latency — so the bundle path being *looked at* is fine; what
-  // matters is that $HOME wins.
-  assert.ok(reads.includes(portFile), "$HOME's record was not read");
+  assert.deepEqual(reads, [portFile]);
 });
 
 test("a port-only dev launcher record does not acquire an unrelated token", async (t) => {
   t.mock.method(globalThis, "fetch", async () => Response.json({ port: 49153 }));
   assert.deepEqual(await readLauncherEndpoint(), { port: 49153 });
+});
+
+test("a served dev record is not gated by the native bridge", { timeout: 10_000 }, async (t) => {
+  const record = { port: 49156 };
+  let resolve!: (text: string) => void;
+  const promise = new Promise<string>((done) => { resolve = done; });
+  t.mock.method(globalThis, "fetch", async () => Response.json(record));
+  Object.defineProperty(globalThis, "window", { configurable: true, value: {
+    NL_OS: "Windows", NL_PATH: "fixture",
+    Neutralino: { filesystem: { readFile: () => promise } },
+  } });
+  try {
+    assert.deepEqual(await readLauncherEndpoint(), record);
+  } finally {
+    resolve("{}");
+    Reflect.deleteProperty(globalThis, "window");
+  }
 });
 
 test("a failed socket handshake reports the address, not the query credential", async () => {

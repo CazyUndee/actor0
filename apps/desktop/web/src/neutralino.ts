@@ -14,6 +14,7 @@ export type NeutralinoSpawnedProcess = { id: number; pid: number };
 export type NeutralinoEvent = { detail: { id: string; action: string; data?: string } };
 
 export type NeutralinoApi = {
+  init?(): void;
   os?: {
     spawnProcess(command: string, options?: { cwd?: string; envs?: Record<string, string> }): Promise<NeutralinoSpawnedProcess>;
     /** Open a URL in the user's default browser — the desktop equivalent of `xdg-open`. */
