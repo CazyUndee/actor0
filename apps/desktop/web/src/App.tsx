@@ -59,6 +59,8 @@ const HOVER_ROWS =
   ".session-item, .panel-item, .context-item, .slash-item, .dropdown-trigger, .tool-header, .reasoning-header, .usage-row, .session-action";
 type BarMenu = "session" | "provider" | "model";
 
+const TITLEBAR_CONTROLS = "button, a, input, .titlebar-controls";
+
 export function App() {
   const [connection, setConnection] = useState<ConnectionState>("connecting");
   const [initialized, setInitialized] = useState(false);
@@ -412,29 +414,40 @@ export function App() {
     if (!conversation.live.reasoning.trim()) reasoningStartedAtRef.current = null;
   }, [conversation.live.reasoning]);
 
-  // Frameless native window: dragging the title bar.
-  //
-  // -webkit-app-region is a no-op under Neutralino's WebView2 host (the window
-  // never becomes a system drag region) and setDraggableRegion needs the
-  // element to exist before the client connects, which raced. Moving the window
-  // from JS on every pointermove also lags: one WebSocket round trip per event,
-  // so the window trails the pointer. beginDrag hands the gesture to Windows
-  // (ReleaseCapture + WM_SYSCOMMAND/SC_MOVE), which runs the system modal drag
-  // loop — it tracks the cursor exactly and at frame rate.
+  // Hand off to the OS move loop only after the pointer moves. Starting it
+  // on pointerdown steals the release from WebView2, so two stationary clicks
+  // never reach the title bar's double-click handler.
   useEffect(() => {
     if (window.NL_MODE !== "window" && !showWindowControls) return;
-    const onPointerDown = (e: PointerEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (!target || !target.closest(".titlebar")) return;
-      if (target.closest("button, a, input, .titlebar-controls")) return;
-      if (e.button !== 0) return;
-      const w = window.Neutralino?.window;
-      if (!w?.beginDrag) return;
-      e.preventDefault();
-      void w.beginDrag({ screenX: e.screenX, screenY: e.screenY }).catch(() => undefined);
+    let press: { id: number; x: number; y: number } | undefined;
+    const clear = () => { press = undefined; };
+    const onDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (!event.isPrimary || event.button !== 0 || !(target instanceof Element)) return;
+      if (!target.closest(".titlebar") || target.closest(TITLEBAR_CONTROLS)) return;
+      press = { id: event.pointerId, x: event.screenX, y: event.screenY };
     };
-    window.addEventListener("pointerdown", onPointerDown);
-    return () => window.removeEventListener("pointerdown", onPointerDown);
+    const onMove = (event: PointerEvent) => {
+      if (!press || event.pointerId !== press.id) return;
+      if (!(event.buttons & 1)) { clear(); return; }
+      if (Math.hypot(event.screenX - press.x, event.screenY - press.y) < 4) return;
+      clear();
+      const w = window.Neutralino?.window;
+      void w?.beginDrag?.({ screenX: event.screenX, screenY: event.screenY }).catch(() => undefined);
+    };
+    const onEnd = (event: PointerEvent) => { if (event.pointerId === press?.id) clear(); };
+    window.addEventListener("pointerdown", onDown);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onEnd);
+    window.addEventListener("pointercancel", onEnd);
+    window.addEventListener("blur", clear);
+    return () => {
+      window.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onEnd);
+      window.removeEventListener("pointercancel", onEnd);
+      window.removeEventListener("blur", clear);
+    };
   }, [showWindowControls]);
 
   // Frameless window: resize by dragging the edges.
@@ -1020,7 +1033,7 @@ export function App() {
           // window controls is that control's own, not the caption's.
           onDoubleClick={(event) => {
             if (!showWindowControls) return;
-            if ((event.target as HTMLElement).closest("button, .titlebar-controls")) return;
+            if ((event.target as Element).closest(TITLEBAR_CONTROLS)) return;
             void toggleMaximizeWindow();
           }}
         >
