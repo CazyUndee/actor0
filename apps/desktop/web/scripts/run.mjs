@@ -84,8 +84,10 @@ function configureWindow(pid, ...options) {
       ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(here, "win-frameless.ps1"), "-TargetPid", String(pid), ...options],
       { stdio: ["ignore", "pipe", "pipe"], windowsHide: true },
     );
-    // The script's own words are the only report of a frame it could not
-    // clear, and a frame that survives is invisible until someone looks.
+    children.add(child);
+    child.once("close", () => children.delete(child));
+    // The decoration helper lives until the HWND closes. Log errors without
+    // blocking the GUI, just as we do for the one-shot restore call.
     child.stdout.on("data", (d) => process.stdout.write(`[run] ${d}`));
     child.stderr.on("data", (d) => process.stderr.write(`[run] ${d}`));
     child.on("exit", (code) => resolve(code === 0));
@@ -149,7 +151,7 @@ async function main() {
   if (mode === "window" && neu.pid) {
     shellPid = neu.pid;
     void configureWindow(shellPid).then((ok) => {
-      if (!ok) console.log("[run] could not strip the native frame");
+      if (!ok && !neu.killed && neu.exitCode == null) console.log("[run] could not configure the window frame");
     });
     if (restorePending) restore();
   }

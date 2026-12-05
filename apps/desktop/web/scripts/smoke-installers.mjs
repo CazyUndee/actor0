@@ -65,6 +65,7 @@ function smokeWindows(targetId) {
     execFileSync(setup, ["/S", `/D=${dir}`], { stdio: "inherit" });
     requireFile(join(dir, "actor0.cmd"), "installed actor0.cmd");
     requireFile(join(dir, "start-actor0.vbs"), "installed start-actor0.vbs");
+    requireFile(join(dir, "win-shadow.cs"), "installed window shadow helper");
     requireFile(join(dir, "runtime", "node.exe"), "installed Node runtime");
     requireFile(join(dir, `actor0-${version}-win-x64.exe`), "installed shell binary");
     requireFile(join(dir, "Uninstall.exe"), "installed uninstaller");

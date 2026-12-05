@@ -58,6 +58,8 @@ test("the radius is 16 and the shell uses it", () => {
   assert.ok(declared, "--radius-window is not declared");
   assert.equal(Number(declared[1]), 16);
   assert.match(css, /\.shell\s*\{[^}]*border-radius:\s*var\(--radius-window\)/);
+  const shadow = /const int Radius = (\d+);/.exec(read("scripts/win-shadow.cs"));
+  assert.equal(shadow?.[1], declared[1], "the shadow follows the same radius");
 });
 
 test("the window has no outer ring, and no leftover variable for one", () => {

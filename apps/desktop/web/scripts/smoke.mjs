@@ -188,6 +188,8 @@ async function main() {
   } else if (TARGETS[targetId].os === "win32") {
     requireFile(join(layout, "actor0.cmd"), "actor0.cmd");
     requireFile(join(layout, "start-actor0.vbs"), "start-actor0.vbs");
+    requireFile(join(layout, "win-frameless.ps1"), "window frame script");
+    requireFile(join(layout, "win-shadow.cs"), "window shadow helper");
     requireFile(join(layout, `actor0-${version}-win-x64.exe`), "shell executable");
   } else {
     requireExecutable(join(layout, "actor0"), "launcher");

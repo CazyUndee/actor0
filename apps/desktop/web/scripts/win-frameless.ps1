@@ -51,17 +51,16 @@ start-actor0.vbs (packaged) — so there is one copy of this and not two that
 drift. The window does not exist when either starts it, so this polls.
 #>
 param(
-  # How long to keep looking for the window. The packaged launcher starts this
-  # before it starts the agent, so it has to outlast agent start plus window
-  # creation; anything shorter silently loses the race on a slow machine.
+  # Bound the wait for the native HWND, not the lifetime of the shadow.
   [int]$Seconds = 30,
-  # Dev knows the exact PID it spawned; the packaged launcher starts this
-  # before the shell exists and uses the existing process-name lookup.
+  # Dev knows the exact PID it spawned. The packaged launcher supplies the
+  # full path to the binary in its own install directory.
   [int]$TargetPid = 0,
+  [string]$TargetPath = '',
   [switch]$Restore
 )
 
-if ($Restore -and $TargetPid -le 0) { exit 1 }
+if (($TargetPid -le 0 -and -not $TargetPath) -or ($Restore -and $TargetPid -le 0)) { exit 1 }
 
 Add-Type -TypeDefinition @'
 using System;
@@ -85,18 +84,17 @@ $DWMNCRP_DISABLED = 1
 $DWMWCP_DONOTROUND = 1
 $DWMWA_COLOR_NONE = [int]0xFFFFFFFE
 
-# The shell binary is named `actor0-<version>-win-x64.exe` in a package and
-# `neutralino-win_x64.exe` in dev; both carry a main window and nothing else
-# on the machine does under those names.
+# Both callers scope this to their own shell, not any Neutralino app on the desktop.
 $deadline = (Get-Date).AddSeconds($Seconds)
 while ((Get-Date) -lt $deadline) {
   if ($TargetPid -gt 0) {
     $app = Get-Process -Id $TargetPid -ErrorAction SilentlyContinue
     if (-not $app -or $app.ProcessName -ne 'neutralino-win_x64') { exit 1 }
   } else {
-    $app = Get-Process -ErrorAction SilentlyContinue |
-      Where-Object { $_.MainWindowHandle -ne 0 -and $_.ProcessName -match '^(actor0|neutralino)' } |
-      Select-Object -First 1
+    $name = [IO.Path]::GetFileNameWithoutExtension($TargetPath)
+    $app = Get-Process -Name $name -ErrorAction SilentlyContinue |
+      Where-Object { $_.Path -eq $TargetPath } |
+      Sort-Object StartTime -Descending | Select-Object -First 1
   }
   if ($app -and $app.MainWindowHandle -ne 0) {
     $h = $app.MainWindowHandle
@@ -118,6 +116,12 @@ while ((Get-Date) -lt $deadline) {
     # A border that could not be cleared is the one failure worth reporting:
     # the app then wears two borders and nothing else says why. 0 is S_OK.
     if ($hr -ne 0) { Write-Output "win-frameless: could not clear the DWM border (hr=$hr)" }
+    # DWM does not cast a shadow for this layered host, even with a glass
+    # frame. Follow the app with a click-through shadow outside its bounds.
+    try {
+      Add-Type -Path (Join-Path $PSScriptRoot 'win-shadow.cs') -ReferencedAssemblies System.Windows.Forms -ErrorAction Stop
+      [WindowShadow]::Run($h, [uint32]$app.Id)
+    } catch { Write-Output "win-frameless: shadow unavailable: $_" }
     exit 0
   }
   Start-Sleep -Milliseconds 250

@@ -41,19 +41,18 @@ If appExe = "" Then
   WScript.Quit 1
 End If
 
-' --- take the OS frame off the window -------------------------------------
-' Windows paints two things over a borderless window that the page cannot
-' reach — a WS_THICKFRAME band and the 1px translucent DWMWA_BORDER_COLOR
-' line — and both read as a second border outside the app's own ring. The
-' script polls for the window (it does not exist yet) and is started hidden
-' and unwaited, so it costs no start-up time. Dev starts the same file
-' (scripts/run.mjs), so the two builds cannot disagree about how many borders
-' the app has.
-frameScript = here & "\win-frameless.ps1"
-If fso.FileExists(frameScript) Then
-  q = Chr(34)
-  sh.Run "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File " & q & frameScript & q, 0, False
-End If
+' --- configure window frame + shadow ----------------------------------------
+' Use the same helper as dev. Scope it to this install, and do not wait for
+' PowerShell or shadow setup before starting the app.
+Sub ConfigureWindow()
+  Dim frameScript, quote
+  frameScript = here & "\win-frameless.ps1"
+  quote = Chr(34)
+  If fso.FileExists(frameScript) Then
+    sh.Run "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File " & quote & frameScript & quote & _
+      " -TargetPath " & quote & appExe & quote, 0, False
+  End If
+End Sub
 
 ' --- single instance ------------------------------------------------------
 ' If a live agent already holds the port file, this is a second launch: open
@@ -182,6 +181,7 @@ If Not launched Then
     MsgBox "actor0: the agent did not start. See " & agentLog, 16, "actor0"
   End If
 
+  ConfigureWindow
   sh.Run q & appExe & q, 1, True
   On Error Resume Next
   ' Kill the pid the agent *recorded*, not one held by a scripting object: the
@@ -191,6 +191,7 @@ If Not launched Then
   On Error GoTo 0
 Else
   ' Second instance: just focus a new window on the existing agent.
+  ConfigureWindow
   sh.Run """" & appExe & """", 1, False
 End If
 
