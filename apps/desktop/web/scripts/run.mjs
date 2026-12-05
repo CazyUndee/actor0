@@ -135,12 +135,11 @@ async function main() {
     ],
     {
       cwd: web,
-      // Same reason as the agent's spawn: stdio inherited from a hidden parent
-      // is not a console, so the shell's own console window would appear and
-      // then be hidden by Neutralino a moment later — the "command prompt
-      // flashes, then the app window" that a launch looks like.
+      // windowsHide passes SW_HIDE to the first ShowWindow call. WebView2
+      // can then load the page but never paint the transparent window.
+      // Detach from the console instead; keep the child handle for cleanup.
       stdio: "inherit",
-      windowsHide: true,
+      detached: true,
     }
   );
   children.add(neu);
