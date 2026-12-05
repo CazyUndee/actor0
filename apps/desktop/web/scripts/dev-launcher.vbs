@@ -23,79 +23,14 @@ Set sh = CreateObject("WScript.Shell")
 Set fso = CreateObject("Scripting.FileSystemObject")
 here = fso.GetParentFolderName(WScript.ScriptFullName)
 
-' --- already running? ------------------------------------------------------
-'
-' A shell process is not the same thing as a window. A launch killed halfway
-' leaves `neutralino-win_x64.exe` running with no window at all, and a check that
-' asks "is the process there?" then answers "already running" and quits silently
-' — so the next clicks on the shortcut do nothing. That is what "it just does not
-' appear" is.
-'
-' So the question is asked about the *window*: `AppActivate` looks for a window
-' whose title starts with ours, which is a single window-message call and costs
-' nothing. When it finds one, this is a second launch and the window is brought
-' forward, which is also what a person clicking the shortcut a second time wants.
-' When it does not, the app starts — no process list, no kill, and nothing that
-' can mistake a windowless leftover for a running app.
-'
-' It deliberately does not clean up the leftover: matching `neutralino-win_x64`
-' by image name also matches any *other* Neutralino app on the machine, and our
-' own shell can appear as more than one row, so a "kill the windowless ones" rule
-' is a rule that can kill the window somebody is waiting for.
+' Do not use AppActivate by title: a terminal or browser named actor0 can
+' match it. run.mjs owns the instance and can restore its actual shell child.
 Dim logFile, log, t0, q
 logFile = fso.GetSpecialFolder(2).Path & "\actor0-launch.log"
 q = Chr(34)
 Set log = fso.CreateTextFile(logFile, True)
 t0 = Timer
 log.WriteLine "t=0ms launcher start"
-
-Dim alreadyOpen, listOut
-On Error Resume Next
-alreadyOpen = sh.AppActivate("actor0")
-If Err.Number <> 0 Then alreadyOpen = False
-On Error GoTo 0
-log.WriteLine "t=" & Int((Timer - t0) * 1000) & "ms appActivate=" & alreadyOpen
-If alreadyOpen Then
-  sh.Run "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File " & q & here & "\win-frameless.ps1" & q & " -Restore", 0, False
-  log.Close
-  WScript.Quit 0
-End If
-
-' AppActivate answers False for a *minimized* window, so the check above is not
-' the whole question: a minimized app would look absent and this file would start
-' a second instance beside it, with a second agent. The launcher's own port file
-' is the cheap second opinion — run.mjs deletes it when the window closes, so its
-' presence means an app is (or just was) running, and the pid inside says whether
-' that is still true.
-Dim portFile2, agentAlive, portText, pidMatch, pidFound, pidText, pidFile
-portFile2 = here & "\..\resources\app\agent-port.json"
-agentAlive = False
-On Error Resume Next
-If fso.FileExists(portFile2) Then
-  Set listOut = fso.OpenTextFile(portFile2, 1, False)
-  portText = listOut.ReadAll()
-  listOut.Close
-  Set pidMatch = New RegExp
-  pidMatch.Pattern = """pid""" & "\s*:\s*(\d+)"
-  If pidMatch.Test(portText) Then
-    Set pidFound = pidMatch.Execute(portText)
-    pidText = pidFound.Item(0).SubMatches.Item(0)
-    pidFile = fso.GetSpecialFolder(2).Path & "\actor0-pid.txt"
-    fso.DeleteFile pidFile, True
-    sh.Run "cmd /c tasklist /fi " & q & "pid eq " & pidText & q & " /nh > " & q & pidFile & q, 0, True
-    Set listOut = fso.OpenTextFile(pidFile, 1, False)
-    If InStr(listOut.ReadAll(), "node.exe") > 0 Then agentAlive = True
-    listOut.Close
-    fso.DeleteFile pidFile, True
-  End If
-End If
-On Error GoTo 0
-log.WriteLine "t=" & Int((Timer - t0) * 1000) & "ms live agent record=" & agentAlive
-If agentAlive Then
-  sh.Run "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File " & q & here & "\win-frameless.ps1" & q & " -Restore", 0, False
-  log.Close
-  WScript.Quit 0
-End If
 
 ' --- where is node ---------------------------------------------------------
 '

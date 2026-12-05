@@ -13,6 +13,7 @@ import { spawn } from "node:child_process";
 import { mkdir, writeFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { claimDevWindow } from "./dev-instance.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const web = path.resolve(here, "..");
@@ -75,27 +76,12 @@ async function startAgent() {
   console.log(`[run] agent ready on ws://127.0.0.1:${port} (wrote ${path.relative(web, servedPortFile)})`);
 }
 
-/**
- * Hand the window's frame to the page (scripts/win-frameless.ps1).
- *
- * Windows draws three things over a borderless window that neither the config
- * nor the CSS can reach: a WS_THICKFRAME non-client band (7px a side), the 1px
- * translucent DWMWA_BORDER_COLOR line, and the corner itself, which DWM will
- * only round at 8px. The script clears the first two and cuts the third as a
- * window region at the app's 16px, then stays resident to keep that region true
- * as the window resizes. It is the same script the packaged launcher runs,
- * because a dev build and a shipped build must not disagree about the app's
- * silhouette.
- *
- * It does not exit, by design, so its own output is reported as it arrives and
- * "did it work" is answered by that output rather than by an exit code.
- */
-function stripNativeFrame() {
-  if (process.platform !== "win32") return Promise.resolve(false);
+/** Apply the borderless frame or raise this launcher's own native window. */
+function configureWindow(pid, ...options) {
   return new Promise((resolve) => {
     const child = spawn(
       "powershell.exe",
-      ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(here, "win-frameless.ps1")],
+      ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(here, "win-frameless.ps1"), "-TargetPid", String(pid), ...options],
       { stdio: ["ignore", "pipe", "pipe"], windowsHide: true },
     );
     // The script's own words are the only report of a frame it could not
@@ -109,6 +95,17 @@ function stripNativeFrame() {
 
 async function main() {
   const mode = process.argv.includes("--window") ? "window" : "chrome";
+  let shellPid;
+  let restorePending = false;
+  let restoring = false;
+  const restore = () => {
+    if (!shellPid) { restorePending = true; return; }
+    if (restoring) return;
+    restoring = true;
+    void configureWindow(shellPid, "-Restore").finally(() => { restoring = false; });
+  };
+  // Claim ownership before clearing the endpoint or spawning either child.
+  if (mode === "window" && !await claimDevWindow(web, restore)) return;
 
   // Do not let a stale endpoint from an interrupted launch win discovery.
   // Neutralino serves its own globals; no launcher token relay is needed.
@@ -150,10 +147,12 @@ async function main() {
 
   // No native frame (see stripNativeFrame): the client area is the whole
   // window, so the app's own surfaces are the only borders.
-  if (mode === "window") {
-    void stripNativeFrame().then((ok) => {
+  if (mode === "window" && neu.pid) {
+    shellPid = neu.pid;
+    void configureWindow(shellPid).then((ok) => {
       if (!ok) console.log("[run] could not strip the native frame");
     });
+    if (restorePending) restore();
   }
 
   neu.on("exit", async (code) => {

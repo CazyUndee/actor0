@@ -55,12 +55,13 @@ param(
   # before it starts the agent, so it has to outlast agent start plus window
   # creation; anything shorter silently loses the race on a slow machine.
   [int]$Seconds = 30,
-  # Bring an already-running window back instead of stripping its frame. A
-  # second launch uses this: the launcher finds the window and quits, but
-  # *activating* a minimized window leaves it minimized, so the shortcut answers
-  # a click with nothing on screen.
+  # Dev knows the exact PID it spawned; the packaged launcher starts this
+  # before the shell exists and uses the existing process-name lookup.
+  [int]$TargetPid = 0,
   [switch]$Restore
 )
+
+if ($Restore -and $TargetPid -le 0) { exit 1 }
 
 Add-Type -TypeDefinition @'
 using System;
@@ -69,6 +70,7 @@ public class Frameless {
   [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int i);
   [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr h, int i, int v);
   [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr h, int a, ref int v, int s);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
 }
@@ -87,28 +89,22 @@ $DWMWA_COLOR_NONE = [int]0xFFFFFFFE
 # `neutralino-win_x64.exe` in dev; both carry a main window and nothing else
 # on the machine does under those names.
 $deadline = (Get-Date).AddSeconds($Seconds)
-if ($Restore) {
-  # Restore *every* window titled actor0 rather than the first one found: a stale
-  # instance and the live one can both exist, and restoring the visible one while
-  # a minimized one is what the click was meant for answers nothing.
-  $restored = 0
-  Get-Process -ErrorAction SilentlyContinue |
-    Where-Object { $_.ProcessName -match '^(actor0|neutralino)' -and $_.MainWindowHandle -ne 0 } |
-    ForEach-Object {
-      # SW_RESTORE (9) un-minimises and activates; SetForegroundWindow puts it
-      # in front when another window has the focus.
-      [Frameless]::ShowWindow($_.MainWindowHandle, 9) | Out-Null
-      [Frameless]::SetForegroundWindow($_.MainWindowHandle) | Out-Null
-      $restored++
-    }
-  if ($restored -gt 0) { exit 0 } else { exit 1 }
-}
 while ((Get-Date) -lt $deadline) {
-  $app = Get-Process -ErrorAction SilentlyContinue |
-    Where-Object { $_.MainWindowHandle -ne 0 -and $_.ProcessName -match '^(actor0|neutralino)' } |
-    Select-Object -First 1
-  if ($app) {
+  if ($TargetPid -gt 0) {
+    $app = Get-Process -Id $TargetPid -ErrorAction SilentlyContinue
+    if (-not $app -or $app.ProcessName -ne 'neutralino-win_x64') { exit 1 }
+  } else {
+    $app = Get-Process -ErrorAction SilentlyContinue |
+      Where-Object { $_.MainWindowHandle -ne 0 -and $_.ProcessName -match '^(actor0|neutralino)' } |
+      Select-Object -First 1
+  }
+  if ($app -and $app.MainWindowHandle -ne 0) {
     $h = $app.MainWindowHandle
+    if ($Restore) {
+      if ([Frameless]::IsIconic($h)) { [Frameless]::ShowWindow($h, 9) | Out-Null }
+      [Frameless]::SetForegroundWindow($h) | Out-Null
+      exit 0
+    }
     $style = [Frameless]::GetWindowLong($h, $GWL_STYLE)
     if (($style -band $WS_THICKFRAME) -ne 0) {
       [Frameless]::SetWindowLong($h, $GWL_STYLE, $style -band (-bnot $WS_THICKFRAME)) | Out-Null
