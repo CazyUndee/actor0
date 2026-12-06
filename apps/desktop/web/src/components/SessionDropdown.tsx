@@ -74,22 +74,38 @@ export function SessionDropdown(props: {
    * A picker with 329 saved conversations built 329 rows before its first
    * frame, which is a measurable hitch on open and was repeated on every open.
    * The menu only shows ten of them, so the first page is enough to paint; the
-   * rest arrive in one idle callback, before anyone can scroll to them. This
+   * rest are revealed by scrolling or by the "older conversations" row. This
    * keeps every conversation reachable — unlike a cap, which would hide the
    * old ones.
    */
   const FIRST_PAGE = SESSION_FIRST_PAGE;
   const [limit, setLimit] = useState(FIRST_PAGE);
+  /** Kept mounted after `open` turns false, until the exit animation ends. */
+  const [rendered, setRendered] = useState(open);
+  const mounted = open || rendered;
+  const closing = !open && rendered;
 
-  // Reset the sub-mode whenever the dropdown closes, so reopening starts at
-  // the list rather than wherever the user left it.
+  // Reset the sub-mode after the menu has finished collapsing, not the moment
+  // it starts: resetting on `open` snapped a "new conversation" form back to
+  // the list while it was still visibly on screen, mid-exit.
   useEffect(() => {
-    if (!open) {
+    if (open) {
+      // Reopened mid-collapse: the cleanup clears the timer, and `closing`
+      // becoming false restarts the entrance on the same element.
+      setRendered(true);
+      return;
+    }
+    if (!rendered) return;
+    // No animation under reduced motion, so there is nothing to wait for.
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const timer = window.setTimeout(() => {
+      setRendered(false);
       setMode("list");
       setChecked(new Set());
       setLimit(FIRST_PAGE);
-    }
-  }, [open]);
+    }, reduced ? 0 : 260);
+    return () => window.clearTimeout(timer);
+  }, [open, rendered]);
 
   // Fill the rest only when the reader asks for it. An idle fill sounds
   // harmless, but it rebuilt the other 305 rows while the menu was open — a
@@ -127,7 +143,10 @@ export function SessionDropdown(props: {
   // The same placement every bar menu uses (see useMenuAnchor): the leftmost
   // trigger opens from the bar's left wall, so this panel and the bar share one
   // vertical line and read as one fused shape rather than a card beside it.
-  const { wrapRef, menuRef, menuClass, wrapClass, flushLeft } = useMenuAnchor(open);
+  // While collapsing the menu is still anchored, so its measured position must
+  // not be reset underneath it: the hook would drop `align-end` and the panel
+  // would jump sideways halfway through its exit.
+  const { wrapRef, menuRef, menuClass, wrapClass, flushLeft } = useMenuAnchor(mounted);
 
   const label = props.title ?? "new conversation";
   const untitled = (session: SessionSummary): string =>
@@ -148,8 +167,8 @@ export function SessionDropdown(props: {
         <span className="dropdown-caret"><Caret open={open} /></span>
       </button>
 
-      {open ? (
-        <div className={`session-menu ${menuClass}`} role="menu" ref={menuRef}
+      {mounted ? (
+        <div className={`session-menu ${menuClass} ${closing ? "closing" : ""}`} role="menu" ref={menuRef}
           onScroll={(event) => {
             const el = event.currentTarget;
             if (props.sessions.length > limit && el.scrollTop + el.clientHeight >= el.scrollHeight - 160) revealMore();
@@ -315,7 +334,7 @@ export function SessionDropdown(props: {
           ) : null}
         </div>
       ) : null}
-      {open ? <MenuOutline menuRef={menuRef} flushLeft={flushLeft} /> : null}
+      {mounted ? <MenuOutline menuRef={menuRef} flushLeft={flushLeft} closing={closing} /> : null}
     </div>
   );
 }

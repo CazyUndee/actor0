@@ -749,6 +749,23 @@ button, input, textarea { font: inherit; color: inherit; }
   filter: drop-shadow(0 12px 28px rgba(0, 0, 0, 0.45));
   animation: push-open 0.26s cubic-bezier(0.22, 0.9, 0.24, 1.06);
 }
+/* The exit is the entrance played backwards. It is a second keyframes block
+   rather than `animation-direction: reverse`: reversing a finished animation
+   does not restart it — Chromium clamps to its end time and the panel snaps to
+   the collapsed frame. Changing the animation-name restarts it, and the frames
+   are the entrance's own, mirrored (full, the same slight overshoot, then the
+   squash). `forwards` holds the collapsed frame until React unmounts the pair a
+   frame after the animation ends. A closing menu takes no clicks. */
+@keyframes push-close {
+  0%   { opacity: 1; transform: scaleY(1); }
+  45%  { opacity: 1; transform: scaleY(1.04); }
+  100% { opacity: 0.55; transform: scaleY(0.55); }
+}
+.session-menu.closing,
+.menu-outline.closing {
+  animation: push-close 0.26s cubic-bezier(0.22, 0.9, 0.24, 1.06) forwards;
+  pointer-events: none;
+}
 /* Opaque, and deliberately so. The shell is opaque and this is glass over the
    transcript: at 90% the answer behind it was still legible through the panel,
    which is a legibility cost with nothing in return — it is the surface you read
@@ -1066,7 +1083,9 @@ button, input, textarea { font: inherit; color: inherit; }
 @media (prefers-reduced-motion: reduce) {
   .new-session-blob,
   .session-menu,
+  .session-menu.closing,
   .menu-outline,
+  .menu-outline.closing,
   .context-menu,
   .slash-modal-panel,
   .reasoning-body,

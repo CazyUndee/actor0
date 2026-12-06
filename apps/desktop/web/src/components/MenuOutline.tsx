@@ -104,10 +104,13 @@ const signed = (value: number): string => `${value < 0 ? "-" : "+"} ${Math.abs(v
 export function MenuOutline({
   menuRef,
   flushLeft,
+  closing = false,
 }: {
   menuRef: RefObject<HTMLDivElement | null>;
   /** The panel's left wall is the bar's wall, so this side has no throat. */
   flushLeft: boolean;
+  /** Playing the silhouette's collapse in step with its panel. */
+  closing?: boolean;
 }) {
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
@@ -149,7 +152,7 @@ export function MenuOutline({
 
   return (
     <svg
-      className="menu-outline"
+      className={`menu-outline ${closing ? "closing" : ""}`}
       aria-hidden="true"
       width={vw}
       height={vh}
