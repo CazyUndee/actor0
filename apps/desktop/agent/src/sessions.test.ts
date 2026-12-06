@@ -145,6 +145,55 @@ describe("listing", () => {
     assert.equal(sessionLabel("2026-11-10T14-23-45-123Z"), "2026-11-10 14:23");
     assert.equal(sessionLabel("not-an-id"), "not-an-id");
   });
+
+  it("keeps a summary index so a listing does not parse every transcript", () => {
+    const id = "2025-03-01T00-00-00-000Z";
+    saveSession({ id, createdAt: "", updatedAt: "2025-03-01T00:00:00.000Z", model: "m", messages });
+    listSessionSummaries();
+    const indexPath = join(sessionsDir(), ".summary-index");
+    const index = JSON.parse(readFileSync(indexPath, "utf8")) as {
+      entries: Record<string, { size: number; mtimeMs: number; summary: { title?: string; messageCount: number } }>;
+    };
+    assert.equal(index.entries[id]?.summary.messageCount, messages.length, "the entry describes the saved session");
+
+    // If the next listing believes the index, it reports what the index says.
+    // Editing only the cache therefore proves the transcript was not re-read.
+    index.entries[id]!.summary.title = "from the index";
+    writeFileSync(indexPath, JSON.stringify(index));
+    // Overwriting a file does not change a directory's mtime on Windows. Touch
+    // the directory the way an external writer would, to force the re-read that
+    // the next launch performs anyway.
+    writeFileSync(join(sessionsDir(), ".touch"), "");
+    const fromIndex = listSessionSummaries().find((summary) => summary.id === id);
+    assert.equal(fromIndex?.title, "from the index");
+  });
+
+  it("re-reads a session whose file changed, and forgets one that was deleted", () => {
+    const id = "2025-03-02T00-00-00-000Z";
+    const path = join(sessionsDir(), `${id}.json`);
+    saveSession({ id, createdAt: "", updatedAt: "2025-03-02T00:00:00.000Z", model: "before", messages: [messages[0]!] });
+    listSessionSummaries();
+
+    saveSession({ id, createdAt: "", updatedAt: "2025-03-02T00:00:01.000Z", model: "after", messages });
+    const changed = listSessionSummaries().find((summary) => summary.id === id);
+    assert.equal(changed?.model, "after", "size/mtime change invalidates the cached row");
+    assert.equal(changed?.messageCount, 2);
+
+    rmSync(path);
+    assert.equal(listSessionSummaries().find((summary) => summary.id === id), undefined);
+    const index = JSON.parse(readFileSync(join(sessionsDir(), ".summary-index"), "utf8")) as { entries: Record<string, unknown> };
+    assert.equal(index.entries[id], undefined, "a deleted session leaves no index entry behind");
+  });
+
+  it("rebuilds a corrupt index rather than failing to list", () => {
+    const id = "2025-03-03T00-00-00-000Z";
+    saveSession({ id, createdAt: "", updatedAt: "2025-03-03T00:00:00.000Z", model: "m", messages });
+    writeFileSync(join(sessionsDir(), ".summary-index"), "{not json");
+    const summaries = listSessionSummaries();
+    assert.ok(summaries.some((summary) => summary.id === id));
+    const index = JSON.parse(readFileSync(join(sessionsDir(), ".summary-index"), "utf8")) as { entries: Record<string, unknown> };
+    assert.ok(index.entries[id], "the rebuilt index is written back");
+  });
 });
 
 describe("the stored file", () => {

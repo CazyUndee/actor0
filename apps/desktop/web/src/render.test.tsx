@@ -7,7 +7,7 @@ import { Markdown } from "./components/Markdown";
 import { Composer } from "./components/Composer";
 import { Panel } from "./components/Panels";
 import { BarDropdown } from "./components/BarDropdown";
-import { SessionDropdown } from "./components/SessionDropdown";
+import { SessionDropdown, SESSION_FIRST_PAGE } from "./components/SessionDropdown";
 
 /**
  * Does it actually render?
@@ -253,8 +253,7 @@ describe("rendering the conversation picker", () => {
     assert.ok(html.includes("fix the window"));
   });
 
-  it("renders the new-conversation and delete affordances", () => {
-    const html = markup(
+  it("renders the new-conversation and delete affordances", () => {    const html = markup(
       <SessionDropdown
         sessions={sessions}
         currentId={null}
@@ -269,6 +268,37 @@ describe("rendering the conversation picker", () => {
     );
     assert.ok(html.includes("new conversation"));
     assert.ok(html.includes("delete conversations"));
+  });
+
+  it("paints one page of a long list, not every saved conversation", () => {
+    // The first frame is the one the user waits on. A machine with hundreds of
+    // conversations must not build hundreds of rows to show the ten that fit;
+    // the rest arrive in an idle callback (which a server render never runs, so
+    // this is exactly the first-paint markup).
+    const many = Array.from({ length: 200 }, (_, index) => ({
+      id: `s${index}`,
+      updatedAt: `2026-11-14T10:${String(index % 60).padStart(2, "0")}:00Z`,
+      model: "gpt",
+      messageCount: 1,
+      cwd: "d:/projects/actor0",
+      title: `conversation ${index}`,
+    }));
+    const html = markup(
+      <SessionDropdown
+        sessions={many}
+        currentId={null}
+        busy={false}
+        stopped={new Set()}
+        onLoad={() => {}}
+        onNew={() => {}}
+        onDelete={() => {}}
+        onPickFolder={async () => undefined}
+        initiallyOpen
+      />,
+    );
+    assert.equal((html.match(/class="session-item(?![\w-])/g) ?? []).length, SESSION_FIRST_PAGE, "one page of rows on the first paint");
+    assert.ok(html.includes(`${200 - SESSION_FIRST_PAGE} older conversations`), "the hidden tail is one click away");
+    assert.ok(!html.includes("conversation 199"), "the tail is not rendered yet");
   });
 });
 

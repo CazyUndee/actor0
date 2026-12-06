@@ -70,6 +70,17 @@ body {
 button, input, textarea { font: inherit; color: inherit; }
 
 .app { height: 100%; display: flex; align-items: stretch; justify-content: center; }
+/* A shader primer, not a surface. Backdrop blur (the modal glass, the context
+   menu) and an SVG drop-shadow (the picker's silhouette) are GPU pipelines
+   whose first use can cost a frame; that cost used to land on whichever menu
+   was opened first after launch. Painting these two device-pixel squares once
+   at startup compiles them while the user is still reading the window. They
+   are removed after a moment, so they never become a composited layer. */
+.glass-primer { position: fixed; left: 0; top: 0; width: 460px; height: 460px; z-index: 0; opacity: 0.002; pointer-events: none; overflow: hidden; }
+.glass-primer-blur, .glass-primer-blur-hi, .glass-primer-shadow { position: absolute; inset: 0; }
+.glass-primer-blur { backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+.glass-primer-blur-hi { backdrop-filter: blur(10px) saturate(1.05); -webkit-backdrop-filter: blur(10px) saturate(1.05); }
+.glass-primer-shadow { background: #000; border-radius: var(--radius-lg); filter: drop-shadow(0 12px 28px rgba(0, 0, 0, 0.45)); }
 /* The shell is the window body: the silhouette, the gradient the cards sit on,
    and the one surface that must stay almost opaque, because every translucent
    card above it borrows its contrast. */
@@ -817,6 +828,14 @@ button, input, textarea { font: inherit; color: inherit; }
 .session-item-status { width: 16px; flex: none; display: flex; justify-content: center; }
 .tick { color: var(--success); }
 .tick-spacer { width: 1em; }
+/* The rest of a long history is one click away, not rebuilt before the first
+   frame and not fetched twice. It sits where the list would continue. */
+.session-more {
+  display: block; width: 100%; margin-top: 4px; padding: 8px 10px;
+  border: none; border-radius: 8px; background: transparent; cursor: pointer;
+  color: var(--muted); font-family: var(--font-mono); font-size: 12.5px; text-align: left;
+}
+.session-more:hover { background: var(--hl); color: var(--text); }
 .session-item-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A conversation streaming right now shimmers wherever its name shows. */
 .session-item.active-turn .session-item-title {

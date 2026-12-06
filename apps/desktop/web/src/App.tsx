@@ -255,6 +255,27 @@ export function App() {
   }, []);
 
   /**
+   * Warm the picker's list while the window is idle.
+   *
+   * Opening the picker used to be the first thing that read the session
+   * directory. On a machine with a few hundred saved conversations that is a
+   * visible stall on the first open of every launch — and it lands on the
+   * agent's event loop, so a turn streaming at the same moment stutters too.
+   * This is a request, not a scan: the agent answers from its summary index,
+   * and doing it once the window is idle keeps it off the startup path.
+   */
+  useEffect(() => {
+    if (connection !== "open") return;
+    let cancelled = false;
+    // Chromium-only host (WebView2); no Safari fallback is needed here.
+    const handle = window.requestIdleCallback(() => { if (!cancelled) void refreshSessions(); }, { timeout: 2_000 });
+    return () => {
+      cancelled = true;
+      window.cancelIdleCallback(handle);
+    };
+  }, [connection, refreshSessions]);
+
+  /**
    * Open one top-bar menu, closing the others. The `next` flag is honoured
    * rather than treated as a toggle: a menu that reads it as "flip" opens
    * itself when something above it asked it to close.
@@ -554,8 +575,7 @@ export function App() {
     return () => clearInterval(clock);
   }, [busy]);
 
-  // --- the transcript's scroll ---------------------------------------------
-  //
+  // --- the transcript's scroll ---------------------------------------------  //
   // The CLI keeps a scroll offset that survives streaming, and a desktop app
   // that snaps to the bottom on every token is not that — it takes the reader's
   // place away the moment they scroll up. So the transcript is *pinned* to the
@@ -1004,11 +1024,33 @@ export function App() {
     row.style.setProperty("--my", `${event.clientY - rect.top}px`);
   }, []);
 
+  // The primer is one-shot: long enough for the compositor to paint it, short
+  // enough that it is gone before the window has anything to interact with.
+  const [primeGlass, setPrimeGlass] = useState(true);
+  useEffect(() => {
+    if (!primeGlass) return;
+    const timer = window.setTimeout(() => setPrimeGlass(false), 700);
+    return () => window.clearTimeout(timer);
+  }, [primeGlass]);
+
   const version = versionLabel(agentInfo);
   const mascotSrc = mascotDataUri(face);
 
   return (
     <div className="app" onPointerMove={trackPointer}>
+      {/* Compile the glass + shadow shaders before a click asks for them.
+          Backdrop blur and an SVG drop-shadow are GPU pipelines whose first
+          use can cost a frame or more; that landed on whichever menu was
+          opened first after launch, which read as random. Two device-pixel
+          squares, painted once, are not visible and are gone before the
+          window is usable. */}
+      {primeGlass ? (
+        <div className="glass-primer" aria-hidden="true">
+          <span className="glass-primer-blur" />
+          <span className="glass-primer-blur-hi" />
+          <span className="glass-primer-shadow" />
+        </div>
+      ) : null}
       <div className={`shell ${maximized ? "maximized" : ""} ${animating ?? ""}`} onContextMenu={onContextMenu}>
         {/* The new-session blob: a slow crimson swell behind an empty
             conversation, gone the moment there is something to read. */}

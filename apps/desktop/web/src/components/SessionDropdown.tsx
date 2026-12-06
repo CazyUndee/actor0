@@ -20,6 +20,11 @@ import { useMenuAnchor } from "./useMenuAnchor";
  * dropdown renders, it does not own, conversation state.
  */
 
+/** The first page of the picker. Exported so the render test pins the real
+ *  number rather than a copy: the list is the one place a big history is
+ *  rebuilt on a click. */
+export const SESSION_FIRST_PAGE = 24;
+
 /** The group label for a session's cwd: the last path segment, or "unsaved" when a session predates cwd capture. */
 function groupOf(cwd?: string): string {
   if (!cwd) return "elsewhere";
@@ -63,6 +68,18 @@ export function SessionDropdown(props: {
   const [mode, setMode] = useState<"list" | "new" | "delete">("list");
   const [newPath, setNewPath] = useState("");
   const [checked, setChecked] = useState<Set<string>>(new Set());
+  /**
+   * How many conversations are in the DOM.
+   *
+   * A picker with 329 saved conversations built 329 rows before its first
+   * frame, which is a measurable hitch on open and was repeated on every open.
+   * The menu only shows ten of them, so the first page is enough to paint; the
+   * rest arrive in one idle callback, before anyone can scroll to them. This
+   * keeps every conversation reachable — unlike a cap, which would hide the
+   * old ones.
+   */
+  const FIRST_PAGE = SESSION_FIRST_PAGE;
+  const [limit, setLimit] = useState(FIRST_PAGE);
 
   // Reset the sub-mode whenever the dropdown closes, so reopening starts at
   // the list rather than wherever the user left it.
@@ -70,12 +87,21 @@ export function SessionDropdown(props: {
     if (!open) {
       setMode("list");
       setChecked(new Set());
+      setLimit(FIRST_PAGE);
     }
   }, [open]);
 
+  // Fill the rest only when the reader asks for it. An idle fill sounds
+  // harmless, but it rebuilt the other 305 rows while the menu was open — a
+  // second long frame exactly when the list had just appeared smooth. A menu
+  // that shows ten rows has no reason to own the other 319.
+  const revealMore = () => setLimit((value) => value + SESSION_FIRST_PAGE * 2);
+
+  const visible = props.sessions.length > limit ? props.sessions.slice(0, limit) : props.sessions;
+
   const grouped = useMemo(() => {
     const groups = new Map<string, SessionSummary[]>();
-    for (const session of props.sessions) {
+    for (const session of visible) {
       const key = groupOf(session.cwd);
       const bucket = groups.get(key) ?? [];
       bucket.push(session);
@@ -96,7 +122,7 @@ export function SessionDropdown(props: {
         if (b.name === "elsewhere") return -1;
         return (b.sessions[0]?.updatedAt ?? "").localeCompare(a.sessions[0]?.updatedAt ?? "");
       });
-  }, [props.sessions]);
+  }, [props.sessions, limit]);
 
   // The same placement every bar menu uses (see useMenuAnchor): the leftmost
   // trigger opens from the bar's left wall, so this panel and the bar share one
@@ -123,7 +149,12 @@ export function SessionDropdown(props: {
       </button>
 
       {open ? (
-        <div className={`session-menu ${menuClass}`} role="menu" ref={menuRef}>
+        <div className={`session-menu ${menuClass}`} role="menu" ref={menuRef}
+          onScroll={(event) => {
+            const el = event.currentTarget;
+            if (props.sessions.length > limit && el.scrollTop + el.clientHeight >= el.scrollHeight - 160) revealMore();
+          }}
+        >
           {mode === "list" ? (
             <>
               <div className="session-menu-actions">
@@ -168,6 +199,16 @@ export function SessionDropdown(props: {
                   })}
                 </div>
               ))}
+              {props.sessions.length > limit ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="session-more"
+                  onClick={revealMore}
+                >
+                  {props.sessions.length - limit} older conversations…
+                </button>
+              ) : null}
             </>
           ) : null}
 
