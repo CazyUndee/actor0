@@ -3,6 +3,7 @@ import type { SessionSummary } from "../protocol";
 import { Caret } from "./Caret";
 import { MenuOutline } from "./MenuOutline";
 import { useMenuAnchor } from "./useMenuAnchor";
+import { useMenuPresence } from "./useMenuPresence";
 
 /**
  * The conversation picker in the top bar.
@@ -103,33 +104,15 @@ export function SessionDropdown(props: {
   const FIRST_PAGE = SESSION_FIRST_PAGE;
   const [limit, setLimit] = useState(FIRST_PAGE);
   const [query, setQuery] = useState("");
-  /** Kept mounted after `open` turns false, until the exit animation ends. */
-  const [rendered, setRendered] = useState(open);
-  const mounted = open || rendered;
-  const closing = !open && rendered;
-
   // Reset the sub-mode after the menu has finished collapsing, not the moment
   // it starts: resetting on `open` snapped a "new conversation" form back to
   // the list while it was still visibly on screen, mid-exit.
-  useEffect(() => {
-    if (open) {
-      // Reopened mid-collapse: the cleanup clears the timer, and `closing`
-      // becoming false restarts the entrance on the same element.
-      setRendered(true);
-      return;
-    }
-    if (!rendered) return;
-    // No animation under reduced motion, so there is nothing to wait for.
-    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    const timer = window.setTimeout(() => {
-      setRendered(false);
-      setMode("list");
-      setChecked(new Set());
-      setLimit(FIRST_PAGE);
-      setQuery("");
-    }, reduced ? 0 : 260);
-    return () => window.clearTimeout(timer);
-  }, [open, rendered]);
+  const { mounted, closing } = useMenuPresence(open, () => {
+    setMode("list");
+    setChecked(new Set());
+    setLimit(FIRST_PAGE);
+    setQuery("");
+  });
 
   // A new query is a new list: start at its first page again.
   useEffect(() => {

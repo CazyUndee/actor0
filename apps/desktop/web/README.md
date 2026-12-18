@@ -31,7 +31,9 @@ npm --workspace @actor0/desktop-web run dev
 ```
 
 Open http://127.0.0.1:5174. The UI finds the agent at `ws://127.0.0.1:4143` (the dev default)
-because there is no shell to write `.tmp/agent.json`.
+because there is no launcher to write a port record. The native dev launcher
+(`node apps/desktop/web/scripts/run.mjs --window`) writes it to
+`resources/app/agent-port.json` instead.
 
 To run the real window, build both halves and let Neutralino serve them:
 
@@ -75,10 +77,12 @@ target before uploading anything.
 Download `actor0-desktop-0.5.7-win_x64.zip`, extract it anywhere, and run
 `actor0.cmd`. `start-actor0.vbs` does the same without a console window.
 
-SmartScreen shows "Windows protected your PC" because the build has no
-commercial certificate: choose **More info → Run anyway**. The app keeps its
-state under `%USERPROFILE%\.actor0\` and can be removed by deleting the
-folder — there is no installer and no registry entry.
+There is also a per-user installer,
+`actor0-desktop-0.5.7-win_x64-setup.exe`, which installs to
+`%LOCALAPPDATA%\Programs\actor0` and creates Start Menu shortcuts. Uninstall it
+from Windows Settings like any other app. SmartScreen shows "Windows protected
+your PC" because the build has no commercial certificate: choose **More info →
+Run anyway**.
 
 There is no native Windows arm64 shell upstream (Neutralino ships only
 `win_x64`). On Windows on ARM, this x64 build runs under the system's x64
@@ -129,9 +133,11 @@ Windows' `bsdtar` drops the executable bit.
 The same places the CLI uses, in the same formats:
 
 - `$ACTOR0_CONFIG_DIR` (default `~/.config/actor0`) — `config.json`
-- `$ACTOR0_DATA_DIR` (default `~/.local/share/actor0`) — `sessions/*.json`, `usage.jsonl`
-- `~/.actor0/agent/` — `port.json`, `agent.log`, and the pid file the launcher
-  uses for single-instance. The page and the launcher both derive it from the
-home directory, so it stays in one place.
+- `$ACTOR0_DATA_DIR` (default `~/.local/share/actor0`) — `sessions/*.json`, `sessions/.summary-index` (a rebuildable cache), `usage.jsonl`
+- `~/.actor0/agent/` — the installed POSIX launcher's `port.json`, `agent.log`,
+  and the pid file it uses for single-instance. The page and the launcher both
+  derive it from the home directory. On Windows the packaged launcher records
+  the port beside the executable in `agent/port.json`; dev writes
+  `resources/app/agent-port.json`.
 
 So a conversation started in the CLI resumes here, and the other way round.

@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
-import { useEffect, useState } from "react";
 import { Caret } from "./Caret";
 import { MenuOutline } from "./MenuOutline";
 import { useMenuAnchor } from "./useMenuAnchor";
+import { useMenuPresence } from "./useMenuPresence";
 
 /**
  * A top-bar menu: the trigger-and-popover shape the session picker uses, shared
@@ -33,21 +33,8 @@ export function BarDropdown(props: {
   onOpenChange: (open: boolean) => void;
   children: ReactNode;
 }) {
-  /** Kept mounted after `open` turns false, until the exit animation ends. */
-  const [rendered, setRendered] = useState(props.open);
-  const mounted = props.open || rendered;
-  const closing = !props.open && rendered;
+  const { mounted, closing } = useMenuPresence(props.open);
   const { wrapRef, menuRef, menuClass, wrapClass, flushLeft } = useMenuAnchor(mounted);
-  useEffect(() => {
-    if (props.open) {
-      setRendered(true);
-      return;
-    }
-    if (!rendered) return;
-    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    const timer = window.setTimeout(() => setRendered(false), reduced ? 0 : 260);
-    return () => window.clearTimeout(timer);
-  }, [props.open, rendered]);
 
   return (
     <div className={`session-dd ${wrapClass}`} ref={wrapRef}>
