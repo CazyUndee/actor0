@@ -252,6 +252,7 @@ export class Agent implements AgentMethods {
     if (!isPublicHttpUrl(resolved.baseUrl)) {
       return { ok: false, message: "that base URL points at a private or local address, which is not allowed" };
     }
+    const deadline = deadlineSignal(this.providerTimeoutMs);
     try {
       // A real request, not a configuration check: the only thing that proves
       // an endpoint works is an endpoint answering. Bounded: an endpoint that
@@ -261,19 +262,16 @@ export class Agent implements AgentMethods {
       // verifyProvider reports failure by RETURNING {ok:false}, not by throwing;
       // this used to ignore its result and answer ok:true for every failure —
       // a wrong key or a dead endpoint included.
-      const verified = await verifyProvider(resolved, undefined, this.providerTimeoutSignal());
+      const verified = await verifyProvider(resolved, undefined, deadline?.signal);
       if (!verified.ok) {
         return { ok: false, message: verified.message ?? "the endpoint did not answer" };
       }
       return { ok: true, message: `${endpointUrl(resolved)} answered for model ${resolved.model}.` };
     } catch (error) {
       return { ok: false, message: error instanceof Error ? error.message : String(error) };
+    } finally {
+      deadline?.clear();
     }
-  }
-
-  /** A fresh deadline signal for one endpoint call, or undefined when unbounded. */
-  private providerTimeoutSignal(): AbortSignal | undefined {
-    return this.providerTimeoutMs > 0 ? AbortSignal.timeout(this.providerTimeoutMs) : undefined;
   }
 
   // --- sign-in -------------------------------------------------------------
@@ -810,13 +808,14 @@ async function listModels(
   if (!isPublicHttpUrl(resolved.baseUrl)) return [];
   const base = resolved.baseUrl.replace(/\/+$/, "");
   const url = `${base}/models`;
+  const deadline = deadlineSignal(timeoutMs);
   try {
     const response = await fetch(url, {
       headers: {
         ...(resolved.apiKey ? { Authorization: `Bearer ${resolved.apiKey}` } : {}),
         ...(resolved.headers ?? {}),
       },
-      ...(timeoutMs > 0 ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
+      ...(deadline ? { signal: deadline.signal } : {}),
     });
     if (!response.ok) return [];
     const payload = (await response.json()) as { data?: { id?: unknown; context_window?: unknown }[] };
@@ -831,7 +830,27 @@ async function listModels(
     return models;
   } catch {
     return [];
+  } finally {
+    deadline?.clear();
   }
+}
+
+/**
+ * A deadline with an explicit timer, and a clear() for the caller.
+ *
+ * AbortSignal.timeout() is unref'd in Node: a process whose only pending work is
+ * that timer can exit before it fires. Here the timer is part of the operation
+ * — it must fire — and clear() releases it the moment the request settles so it
+ * never keeps a process alive afterwards.
+ */
+function deadlineSignal(timeoutMs: number): { signal: AbortSignal; clear: () => void } | undefined {
+  if (timeoutMs <= 0) return undefined;
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    const seconds = timeoutMs >= 1_000 ? `${Math.round(timeoutMs / 1_000)}s` : `${timeoutMs}ms`;
+    controller.abort(new Error(`the endpoint did not answer within ${seconds}`));
+  }, timeoutMs);
+  return { signal: controller.signal, clear: () => clearTimeout(timer) };
 }
 
 /** The context window a provider reported, when it reported one. */

@@ -449,7 +449,7 @@ describe("endpoint timeouts", () => {
     t.mock.method(globalThis, "fetch", hangingFetch);
     const agent = new Agent({ cwd: dir, bridge: nodeBridge(), version: "0.0.0", providerTimeoutMs: 40 });
     const started = Date.now();
-    assert.deepEqual(await agent["model.discoverFor"]({ baseUrl: "https://api.test.example/v1" }), []);
+    assert.deepEqual(await agent["model.discoverFor"]({ baseUrl: "https://example.com/v1" }), []);
     assert.ok(Date.now() - started < 1_000);
   });
 });
