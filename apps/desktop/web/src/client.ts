@@ -31,9 +31,27 @@ export type AgentClientOptions = {
   onState?: (state: ConnectionState) => void;
   /** How long to wait before reconnecting; 0 disables it. */
   reconnectDelayMs?: number;
+  /** How long one request may wait for its reply; 0 disables the watchdog. */
+  callTimeoutMs?: number;
 };
 
-type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => void };
+/**
+ * A request that never gets a reply must not wedge the screen that awaits it.
+ *
+ * A reply can be lost when the agent is killed mid-request or its event loop is
+ * stuck. Startup awaits four calls before showing the app, and a provider test
+ * or model discovery awaits one before enabling its form; without a watchdog
+ * each of those waited forever with no way to retry except closing the window.
+ * The bound is generous because the agent's own network work can be slow — it
+ * reports a failure to the caller, it just no longer reports it never.
+ */
+const DEFAULT_CALL_TIMEOUT_MS = 60_000;
+
+type Pending = {
+  resolve: (value: unknown) => void;
+  reject: (error: Error) => void;
+  timer?: ReturnType<typeof setTimeout>;
+};
 
 
 /**
@@ -202,6 +220,9 @@ export class AgentClient {
       const handshake = setTimeout(() => {
         reject(failure());
         socket.close();
+        // onclose normally schedules the retry; do not depend on an event that
+        // a socket closed mid-handshake might not deliver.
+        this.scheduleReconnect();
       }, 5_000);
       socket.onopen = () => {
         clearTimeout(handshake);
@@ -242,17 +263,25 @@ export class AgentClient {
   }
 
   private failPending(error: Error): void {
-    for (const { reject } of this.pending.values()) reject(error);
+    for (const entry of this.pending.values()) {
+      if (entry.timer !== undefined) clearTimeout(entry.timer);
+      entry.reject(error);
+    }
     this.pending.clear();
   }
 
   private receive(raw: string): void {
-    let message: { id?: string; result?: unknown; error?: { message?: string }; event?: AgentNotification };
+    let parsed: unknown;
     try {
-      message = JSON.parse(raw);
+      parsed = JSON.parse(raw);
     } catch {
       return;
     }
+    // A frame that is valid JSON can still be null, a number or an array. The
+    // old read of `message.event` on null threw inside the socket handler, so
+    // one bad frame produced an uncaught page error.
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return;
+    const message = parsed as { id?: unknown; result?: unknown; error?: { message?: unknown }; event?: AgentNotification };
     if (message.event) {
       this.options.onNotification?.(message.event);
       return;
@@ -261,8 +290,13 @@ export class AgentClient {
     const entry = this.pending.get(message.id);
     if (!entry) return;
     this.pending.delete(message.id);
-    if (message.error) entry.reject(new Error(message.error.message ?? "the agent refused the call"));
-    else entry.resolve(message.result);
+    if (entry.timer !== undefined) clearTimeout(entry.timer);
+    if (message.error) {
+      const detail = typeof message.error.message === "string" ? message.error.message : "the agent refused the call";
+      entry.reject(new Error(detail));
+    } else {
+      entry.resolve(message.result);
+    }
   }
 
   /** Make one call. Rejects when the socket is not open, rather than queueing. */
@@ -272,16 +306,34 @@ export class AgentClient {
     }
     const id = `c${this.nextId++}`;
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject });
-      this.socket!.send(JSON.stringify({ id, method, params }));
+      const timeoutMs = this.options.callTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS;
+      const entry: Pending = { resolve: resolve as (value: unknown) => void, reject };
+      if (timeoutMs > 0) {
+        entry.timer = setTimeout(() => {
+          if (this.pending.get(id) !== entry) return;
+          this.pending.delete(id);
+          reject(new Error(`the agent did not answer ${method} within ${Math.round(timeoutMs / 1000)}s`));
+        }, timeoutMs);
+      }
+      this.pending.set(id, entry);
+      try {
+        this.socket!.send(JSON.stringify({ id, method, params }));
+      } catch {
+        // A send that throws must not leave a promise (and its timer) pending.
+        this.pending.delete(id);
+        if (entry.timer !== undefined) clearTimeout(entry.timer);
+        reject(new Error("the agent is not connected"));
+      }
     });
   }
 
   close(): void {
     this.lifetime.abort();
     clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = undefined;
     this.socket?.close();
     this.socket = undefined;
+    this.failPending(new Error("the agent connection closed"));
     this.setState("closed");
   }
 }

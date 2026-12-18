@@ -80,3 +80,98 @@ test("a failed socket handshake reports the address, not the query credential", 
   const client = new AgentClient({ url: "ws://127.0.0.1:1?token=private-fixture", reconnectDelayMs: 0 });
   await assert.rejects(client.connect(), { message: "could not reach the agent at 127.0.0.1:1" });
 });
+
+/** A minimal WHATWG-shaped socket: enough to drive AgentClient without a server. */
+class FakeSocket {
+  static OPEN = 1;
+  static CLOSED = 3;
+  static all: FakeSocket[] = [];
+  readyState = 0;
+  sent: string[] = [];
+  onopen: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  onclose: (() => void) | null = null;
+  onmessage: ((event: { data: string }) => void) | null = null;
+  constructor(readonly url: string) {
+    FakeSocket.all.push(this);
+    queueMicrotask(() => {
+      this.readyState = FakeSocket.OPEN;
+      this.onopen?.();
+    });
+  }
+  send(data: string): void {
+    this.sent.push(data);
+  }
+  close(): void {
+    this.readyState = FakeSocket.CLOSED;
+    this.onclose?.();
+  }
+  raw(data: string): void {
+    this.onmessage?.({ data });
+  }
+  reply(id: string, result: unknown): void {
+    this.raw(JSON.stringify({ id, result }));
+  }
+}
+
+function withFakeSocket(t: { after: (fn: () => void) => void }): void {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "WebSocket");
+  FakeSocket.all = [];
+  Object.defineProperty(globalThis, "WebSocket", { configurable: true, writable: true, value: FakeSocket });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, "WebSocket", previous);
+    else Reflect.deleteProperty(globalThis, "WebSocket");
+  });
+}
+
+test("a frame that is valid JSON but not a message does not throw or break the socket", async (t) => {
+  withFakeSocket(t);
+  const notifications: unknown[] = [];
+  const client = new AgentClient({ url: "ws://fake", reconnectDelayMs: 0, callTimeoutMs: 500, onNotification: (n) => notifications.push(n) });
+  await client.connect();
+  try {
+    const pending = client.call("agent.hello", { includeShell: false });
+    const socket = FakeSocket.all[0]!;
+    const { id } = JSON.parse(socket.sent[0]!) as { id: string };
+    // `JSON.parse` succeeds for all of these; reading `.event` off null or a
+    // number used to throw inside the socket handler.
+    for (const bad of ["null", "42", "\"hello\"", "[]", "{not json"]) {
+      assert.doesNotThrow(() => socket.raw(bad), `frame ${bad} must be ignored`);
+    }
+    socket.reply(id, { version: "1.2.3", platform: "win32", bridge: "node", cwd: "x" });
+    assert.equal((await pending).version, "1.2.3", "the connection still delivers the real reply");
+    assert.deepEqual(notifications, []);
+  } finally {
+    client.close();
+  }
+});
+
+test("a call the agent never answers rejects instead of waiting forever", async (t) => {
+  withFakeSocket(t);
+  const client = new AgentClient({ url: "ws://fake", reconnectDelayMs: 0, callTimeoutMs: 30 });
+  await client.connect();
+  try {
+    const pending = client.call("agent.hello", { includeShell: false });
+    const socket = FakeSocket.all[0]!;
+    const { id } = JSON.parse(socket.sent[0]!) as { id: string };
+    await assert.rejects(pending, /the agent did not answer agent\.hello within 0s/);
+    // A reply arriving after the watchdog must be ignored, not resolve a
+    // promise whose caller has already moved on.
+    assert.doesNotThrow(() => socket.reply(id, { version: "late" }));
+    const next = client.call("agent.hello", { includeShell: false });
+    const second = JSON.parse(socket.sent[1]!) as { id: string };
+    socket.reply(second.id, { version: "2.0.0", platform: "win32", bridge: "node", cwd: "x" });
+    assert.equal((await next).version, "2.0.0");
+  } finally {
+    client.close();
+  }
+});
+
+test("closing the client rejects every in-flight call, not only the socket", async (t) => {
+  withFakeSocket(t);
+  const client = new AgentClient({ url: "ws://fake", reconnectDelayMs: 0, callTimeoutMs: 0 });
+  await client.connect();
+  const pending = client.call("agent.hello", { includeShell: false });
+  client.close();
+  await assert.rejects(pending, { message: "the agent connection closed" });
+});
