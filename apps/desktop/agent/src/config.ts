@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { execFileSync } from "node:child_process";
 import { userInfo } from "node:os";
@@ -258,7 +258,16 @@ export function loadConfig(): DesktopConfig {
   return envModel ? { ...parsed, model: envModel } : parsed;
 }
 
-/** Persist config, creating the directory and locking the file to the owner. */
+/**
+ * Persist config, creating the directory and locking the file to the owner.
+ *
+ * Written to a sibling and renamed into place, the way sessions are: this file
+ * carries every API key and OAuth token, and a crash or full disk halfway
+ * through a direct write left it truncated. `loadConfig` reads a corrupt file
+ * as an empty config, so that failure would silently drop every provider on the
+ * next launch. Rename is atomic on Windows and POSIX, so a reader sees the old
+ * file or the new one, never half of each.
+ */
 export function saveConfig(config: DesktopConfig): void {
   const file = configFile();
   mkdirSync(dirname(file), { recursive: true });
@@ -266,7 +275,24 @@ export function saveConfig(config: DesktopConfig): void {
   // `provider` alongside it would be two sources of truth for one endpoint,
   // and `JSON.stringify` drops the `undefined`, so the stale field disappears.
   const toWrite = config.providers ? { ...config, provider: undefined } : config;
-  writeFileSync(file, `${JSON.stringify(toWrite, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+  const staging = `${file}.${process.pid}.tmp`;
+  try {
+    const handle = openSync(staging, "w", 0o600);
+    try {
+      writeFileSync(handle, `${JSON.stringify(toWrite, null, 2)}\n`, "utf8");
+      fsyncSync(handle);
+    } finally {
+      closeSync(handle);
+    }
+    renameSync(staging, file);
+  } catch (error) {
+    try {
+      rmSync(staging, { force: true });
+    } catch {
+      /* the write already failed; the temp file is the lesser problem */
+    }
+    throw error;
+  }
   chmodSync(file, 0o600);
   // On Windows, chmod only toggles the read-only attribute and does not set an
   // owner-only ACL. Apply a real ACL so only the current user (and SYSTEM) can

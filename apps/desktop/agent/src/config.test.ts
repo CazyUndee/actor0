@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, describe, it } from "node:test";
@@ -20,6 +20,7 @@ import {
   withModel,
   type DesktopConfig,
 } from "./config.js";
+import { configFile } from "./paths.js";
 
 /**
  * The config layer, exercised as a format rather than as a class.
@@ -276,5 +277,31 @@ describe("the config file location", () => {
   it("honours ACTOR0_CONFIG_DIR, so a test never touches a real home", () => {
     saveConfig({ model: "m", models: [] });
     assert.ok(existsSync(join(dir, "config", "config.json")));
+  });
+});
+
+describe("atomic config saves", () => {
+  it("writes through a staging file, leaving no temp behind and owner-only permissions", () => {
+    saveConfig({ model: "atomic", models: ["atomic"] });
+    const siblings = readdirSync(join(dir, "config"));
+    assert.ok(!siblings.some((name) => name.endsWith(".tmp")), `a temp file was left behind: ${siblings.join(", ")}`);
+    if (process.platform !== "win32") {
+      const mode = statSync(join(dir, "config", "config.json")).mode & 0o777;
+      assert.equal(mode & 0o077, 0, `config must stay owner-only, was ${mode.toString(8)}`);
+    }
+  });
+
+  it("a failed write leaves the previous config intact instead of truncating it", () => {
+    saveConfig({ model: "before", models: ["before"] });
+    // A directory where the staging file would go makes the temp open fail.
+    // A direct write would ignore that path and overwrite the live config.
+    const blocker = `${configFile()}.${process.pid}.tmp`;
+    mkdirSync(blocker);
+    try {
+      assert.throws(() => saveConfig({ model: "after", models: ["after"] }));
+      assert.deepEqual(loadConfig(), { model: "before", models: ["before"] });
+    } finally {
+      rmSync(blocker, { recursive: true, force: true });
+    }
   });
 });
