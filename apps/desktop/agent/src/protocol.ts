@@ -153,6 +153,50 @@ export type AgentMethods = {
 
 export type AgentMethodName = keyof AgentMethods;
 
+/**
+ * The methods a client is allowed to ask for, at runtime.
+ *
+ * The dispatcher used to accept any function property on the Agent instance.
+ * That included public methods that are not calls at all — `setNotifier` could
+ * be replaced with `{}` and break every later notification, `dispose` could
+ * stop the agent, and inherited members such as `toString` or `constructor`
+ * answered or threw in ways the protocol never defined. A wire request names a
+ * protocol method or it is refused; this list is the protocol.
+ *
+ * `isAgentMethod` contains a compile-time completeness check: adding a method to
+ * AgentMethods without adding it here fails `tsc`.
+ */
+export const AGENT_METHOD_NAMES = [
+  "agent.hello",
+  "config.get",
+  "provider.activate",
+  "provider.add",
+  "provider.remove",
+  "provider.test",
+  "provider.kinds",
+  "provider.signIn",
+  "model.set",
+  "model.discover",
+  "model.discoverFor",
+  "thinking.set",
+  "session.list",
+  "session.load",
+  "session.new",
+  "session.branch",
+  "session.delete",
+  "conversation.get",
+  "usage.get",
+  "mcp.status",
+  "turn.send",
+  "turn.reply",
+  "turn.cancel",
+] as const satisfies readonly AgentMethodName[];
+
+export function isAgentMethod(value: string): value is AgentMethodName {
+  const exhaustive: Exclude<AgentMethodName, (typeof AGENT_METHOD_NAMES)[number]> extends never ? true : never = true;
+  return exhaustive && (AGENT_METHOD_NAMES as readonly string[]).includes(value);
+}
+
 /** A push from the agent. */
 export type AgentNotification =
   | { type: "turn.started"; turnId: string }

@@ -2,7 +2,7 @@ import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { Agent } from "./agent.js";
-import { isWireRequest, type AgentNotification, type WireResponse } from "./protocol.js";
+import { isAgentMethod, isWireRequest, type AgentNotification, type WireResponse } from "./protocol.js";
 
 /**
  * The transport: one localhost WebSocket, JSON both ways.
@@ -44,6 +44,14 @@ export type RunningServer = {
   close: () => Promise<void>;
 };
 
+/**
+ * The largest request frame the agent accepts. Incoming calls carry text,
+ * config entries and session ids; 1 MiB is generous for all of them. Without
+ * a bound, `ws` accepts 100 MiB by default, so one local client could make the
+ * agent buffer and JSON.parse a frame that size.
+ */
+export const MAX_FRAME_BYTES = 1024 * 1024;
+
 export function startServer(options: ServerOptions): Promise<RunningServer> {
   const host = options.host ?? "127.0.0.1";
   const log = options.onLog ?? (() => {});
@@ -58,6 +66,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
   const server = new WebSocketServer({
     host,
     port: options.port ?? 0,
+    maxPayload: MAX_FRAME_BYTES,
     verifyClient: options.token
       ? (info: { req: { url?: string; headers?: { origin?: string } } }) => {
           const url = info.req.url ?? "";
@@ -113,7 +122,10 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
       if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(response));
     };
     const handler = (options.agent as unknown as Record<string, (p: unknown) => Promise<unknown>>)[method];
-    if (typeof handler !== "function" || method.startsWith("_")) {
+    // Whitelist, not "any function on the instance": `dispose`, `setNotifier`,
+    // `toString` and `constructor` are all callable properties of an Agent and
+    // none of them is a protocol call. See AGENT_METHOD_NAMES in protocol.ts.
+    if (!isAgentMethod(method) || typeof handler !== "function") {
       respond({ id, error: { message: `unknown method "${method}"` } });
       return;
     }
@@ -140,11 +152,15 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
       if (options.portFile) {
         try {
           const target = options.portFile;
-          mkdirSync(dirname(target), { recursive: true });
+          mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
           const staging = `${target}.${process.pid}.tmp`;
           const portPayload: { port: number; pid: number; token?: string } = { port, pid: process.pid };
           if (options.token) portPayload.token = options.token;
-          writeFileSync(staging, `${JSON.stringify(portPayload)}\n`, "utf8");
+          // Owner-only: the file carries the launch token. On a shared POSIX
+          // machine a 0644 port file lets another account read the credential
+          // and connect to an agent that can run shell commands. Windows
+          // ignores the POSIX mode and relies on the per-user profile ACL.
+          writeFileSync(staging, `${JSON.stringify(portPayload)}\n`, { encoding: "utf8", mode: 0o600 });
           renameSync(staging, target);
         } catch {
           process.stderr.write("[agent] could not write the port file\n");

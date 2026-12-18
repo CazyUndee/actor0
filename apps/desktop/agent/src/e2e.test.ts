@@ -253,4 +253,58 @@ describe("a turn through the real stack", () => {
       agent.dispose();
     }
   });
+
+  it("refuses methods that are properties of the agent but not protocol calls", async () => {
+    const agent = new Agent({ cwd: dir, bridge: nodeBridge(), version: "0.0.0" });
+    const server = await startServer({ agent, port: 0 });
+    const client = new TestClient(`ws://127.0.0.1:${server.port}`);
+    await client.open();
+    try {
+      // All of these were callable through the old "any function property"
+      // dispatch: dispose stops the agent, setNotifier replaces the notifier
+      // with a plain object, toString answers a string, constructor throws.
+      for (const method of ["dispose", "setNotifier", "toString", "constructor", "__proto__"]) {
+        await assert.rejects(
+          () => client.call(method, {}),
+          (error: Error) => error.message === `unknown method "${method}"`,
+          `${method} must not be dispatched`,
+        );
+      }
+      // The whitelist still lets real calls through.
+      const info = (await client.call("agent.hello", { includeShell: false })) as { version: string };
+      assert.equal(info.version, "0.0.0");
+    } finally {
+      client.close();
+      await server.close();
+      agent.dispose();
+    }
+  });
+
+  it("closes a socket that sends a frame over the size limit, and keeps serving", { timeout: 10_000 }, async () => {
+    const agent = new Agent({ cwd: dir, bridge: nodeBridge(), version: "0.0.0" });
+    const server = await startServer({ agent, port: 0 });
+    const socket = new WebSocket(`ws://127.0.0.1:${server.port}`);
+    await new Promise<void>((resolve, reject) => {
+      socket.once("open", () => resolve());
+      socket.once("error", reject);
+    });
+    try {
+      const closed = new Promise<number>((resolve) => socket.once("close", (code) => resolve(code)));
+      socket.send(JSON.stringify({ id: "big", method: "nope.nothing", params: { pad: "x".repeat(2 * 1024 * 1024) } }));
+      assert.equal(await closed, 1009, "the ws server closes with 1009 (message too big)");
+
+      const client = new TestClient(`ws://127.0.0.1:${server.port}`);
+      await client.open();
+      try {
+        const info = (await client.call("agent.hello", { includeShell: false })) as { version: string };
+        assert.equal(info.version, "0.0.0", "one oversized frame must not take the server down");
+      } finally {
+        client.close();
+      }
+    } finally {
+      socket.terminate();
+      await server.close();
+      agent.dispose();
+    }
+  });
 });

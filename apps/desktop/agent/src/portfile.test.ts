@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -35,6 +35,12 @@ describe("the port file", () => {
       const info = JSON.parse(readFileSync(target, "utf8")) as { port: number; pid: number };
       assert.equal(info.port, server.port, "the file's port must be the listening port");
       assert.equal(typeof info.pid, "number");
+      if (process.platform !== "win32") {
+        // The file carries the launch token; another local account must not be
+        // able to read it and drive an agent that can run shell commands.
+        const mode = statSync(target).mode & 0o777;
+        assert.equal(mode & 0o077, 0, `port file must be owner-only, was ${mode.toString(8)}`);
+      }
     } finally {
       await server.close();
       agent.dispose();
