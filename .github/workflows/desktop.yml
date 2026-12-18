@@ -40,7 +40,12 @@ jobs:
           - os: ubuntu-latest
             script: package:linux
             targets: linux_x64 linux_arm64 linux_armhf
-          - os: macos-latest
+          # macos-latest is the arm64 pool, which can leave jobs queued for
+          # 15 minutes with no runner and then cancel them (GitHub capacity
+          # limits). macos-15-intel is the separate x86_64 pool; clang builds
+          # all three macOS targets from either host, and the smoke tests
+          # check the cross-arch slices without running them.
+          - os: macos-15-intel
             script: package:mac
             targets: mac_x64 mac_arm64 mac_universal
     steps:
