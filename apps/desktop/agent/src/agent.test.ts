@@ -404,3 +404,52 @@ describe("naming a branch", () => {
     assert.equal(loadSession(id)?.title, "original", "the source keeps its own name");
   });
 });
+
+describe("endpoint timeouts", () => {
+  // A server that accepts the connection and never writes a byte is the case a
+  // plain fetch cannot recover from. Before the deadline was passed down,
+  // provider.test and model discovery awaited such a response forever — the
+  // agent kept the request open long after the UI's own watchdog gave up.
+  const hangingFetch = (_url: unknown, init?: { signal?: AbortSignal }): Promise<Response> =>
+    new Promise<Response>((_resolve, reject) => {
+      const signal = init?.signal;
+      if (!signal) return;
+      if (signal.aborted) reject(signal.reason);
+      else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
+
+  it("provider.test reports a rejected endpoint instead of claiming it answered", async (t) => {
+    t.mock.method(globalThis, "fetch", async () =>
+      new Response(JSON.stringify({ error: { message: "bad key" } }), { status: 401, headers: { "Content-Type": "application/json" } }),
+    );
+    const agent = new Agent({ cwd: dir, bridge: nodeBridge(), version: "0.0.0", providerTimeoutMs: 500 });
+    const result = await agent["provider.test"]({});
+    assert.equal(result.ok, false, "verifyProvider returns {ok:false}; that result must reach the caller");
+    assert.match(result.message, /401|bad key|authentication|credential|key/i);
+  });
+
+  it("provider.test reports failure when the endpoint never answers", { timeout: 5_000 }, async (t) => {
+    t.mock.method(globalThis, "fetch", hangingFetch);
+    const agent = new Agent({ cwd: dir, bridge: nodeBridge(), version: "0.0.0", providerTimeoutMs: 40 });
+    const started = Date.now();
+    const result = await agent["provider.test"]({});
+    assert.equal(result.ok, false);
+    assert.ok(Date.now() - started < 1_000, "the probe must be bounded by the configured deadline");
+  });
+
+  it("model.discover returns no list when the endpoint never answers", { timeout: 5_000 }, async (t) => {
+    t.mock.method(globalThis, "fetch", hangingFetch);
+    const agent = new Agent({ cwd: dir, bridge: nodeBridge(), version: "0.0.0", providerTimeoutMs: 40 });
+    const started = Date.now();
+    assert.deepEqual(await agent["model.discover"](), []);
+    assert.ok(Date.now() - started < 1_000);
+  });
+
+  it("model.discoverFor returns no list when the candidate endpoint never answers", { timeout: 5_000 }, async (t) => {
+    t.mock.method(globalThis, "fetch", hangingFetch);
+    const agent = new Agent({ cwd: dir, bridge: nodeBridge(), version: "0.0.0", providerTimeoutMs: 40 });
+    const started = Date.now();
+    assert.deepEqual(await agent["model.discoverFor"]({ baseUrl: "https://api.test.example/v1" }), []);
+    assert.ok(Date.now() - started < 1_000);
+  });
+});

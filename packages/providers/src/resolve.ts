@@ -81,13 +81,15 @@ export function createModel(provider: ResolvedProvider, fetchImpl?: typeof fetch
 export async function verifyProvider(
   provider: ResolvedProvider,
   fetchImpl?: typeof fetch,
+  /** Bounds the probe: an endpoint that accepts TCP and never answers must not hold the caller forever. */
+  signal?: AbortSignal,
 ): Promise<{ ok: boolean; message?: string; retriable?: boolean }> {
   try {
     const client = createModel(provider, fetchImpl);
     // Driving the stream to completion is the check: it throws on a bad
     // credential, a missing model, or an unreachable host. The events themselves
     // are not needed, so the iterator is drained rather than bound to a name.
-    const iterator = client.stream([{ role: "user", content: "hi" }], [], new AbortController().signal)[Symbol.asyncIterator]();
+    const iterator = client.stream([{ role: "user", content: "hi" }], [], signal ?? new AbortController().signal)[Symbol.asyncIterator]();
     let next = await iterator.next();
     while (!next.done) next = await iterator.next();
     return { ok: true };

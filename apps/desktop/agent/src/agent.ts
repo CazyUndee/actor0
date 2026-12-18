@@ -113,6 +113,8 @@ export type AgentOptions = {
   createClient?: (provider: ResolvedProvider) => ModelClient;
   /** Injected browser opener, so a sign-in can be exercised with no window. */
   browserOpener?: (url: string) => boolean;
+  /** How long provider.test / model discovery wait for the endpoint; 0 disables. */
+  providerTimeoutMs?: number;
 };
 
 export class Agent implements AgentMethods {
@@ -140,6 +142,7 @@ export class Agent implements AgentMethods {
    * because the desktop equivalent is a shell call rather than `xdg-open`.
    */
   private readonly browserOpener: ((url: string) => boolean) | undefined;
+  private readonly providerTimeoutMs: number;
 
   constructor(options: AgentOptions) {
     this.cwd = options.cwd;
@@ -150,6 +153,7 @@ export class Agent implements AgentMethods {
     this.notify = options.notify ?? (() => {});
     this.createClient = options.createClient ?? ((provider) => createModel(provider));
     this.browserOpener = options.browserOpener;
+    this.providerTimeoutMs = options.providerTimeoutMs ?? 15_000;
   }
 
   /** Point notifications at a sink (the server does this per connection). */
@@ -250,12 +254,26 @@ export class Agent implements AgentMethods {
     }
     try {
       // A real request, not a configuration check: the only thing that proves
-      // an endpoint works is an endpoint answering.
-      await verifyProvider(resolved);
+      // an endpoint works is an endpoint answering. Bounded: an endpoint that
+      // accepts the connection and then stays silent would otherwise leave this
+      // call (and the UI form awaiting it) pending indefinitely.
+      //
+      // verifyProvider reports failure by RETURNING {ok:false}, not by throwing;
+      // this used to ignore its result and answer ok:true for every failure —
+      // a wrong key or a dead endpoint included.
+      const verified = await verifyProvider(resolved, undefined, this.providerTimeoutSignal());
+      if (!verified.ok) {
+        return { ok: false, message: verified.message ?? "the endpoint did not answer" };
+      }
       return { ok: true, message: `${endpointUrl(resolved)} answered for model ${resolved.model}.` };
     } catch (error) {
       return { ok: false, message: error instanceof Error ? error.message : String(error) };
     }
+  }
+
+  /** A fresh deadline signal for one endpoint call, or undefined when unbounded. */
+  private providerTimeoutSignal(): AbortSignal | undefined {
+    return this.providerTimeoutMs > 0 ? AbortSignal.timeout(this.providerTimeoutMs) : undefined;
   }
 
   // --- sign-in -------------------------------------------------------------
@@ -326,7 +344,7 @@ export class Agent implements AgentMethods {
     } catch {
       return [];
     }
-    const models = await listModels(resolved);
+    const models = await listModels(resolved, this.providerTimeoutMs);
     // Context windows the endpoint volunteers are worth keeping, and the
     // picker is the one place they arrive in bulk.
     if (models.length > 0) {
@@ -356,7 +374,7 @@ export class Agent implements AgentMethods {
     if (!isPublicHttpUrl(baseUrl)) {
       throw new ConfigError("that base URL points at a private or local address, which is not allowed");
     }
-    return listModels({ baseUrl, transport: "openai", ...(params.apiKey?.trim() ? { apiKey: params.apiKey.trim() } : {}) });
+    return listModels({ baseUrl, transport: "openai", ...(params.apiKey?.trim() ? { apiKey: params.apiKey.trim() } : {}) }, this.providerTimeoutMs);
   }
 
   async "thinking.set"(params: { effort: "low" | "medium" | "high" | null }): Promise<ConfigSnapshot> {
@@ -784,7 +802,10 @@ export class Agent implements AgentMethods {
  * soft is right for the picker, and both callers let the user name a model by
  * hand when nothing is listed.
  */
-async function listModels(resolved: { baseUrl: string; transport?: string; apiKey?: string; headers?: Record<string, string> }): Promise<ModelInfo[]> {
+async function listModels(
+  resolved: { baseUrl: string; transport?: string; apiKey?: string; headers?: Record<string, string> },
+  timeoutMs = 15_000,
+): Promise<ModelInfo[]> {
   if ((resolved.transport ?? "openai") !== "openai") return [];
   if (!isPublicHttpUrl(resolved.baseUrl)) return [];
   const base = resolved.baseUrl.replace(/\/+$/, "");
@@ -795,6 +816,7 @@ async function listModels(resolved: { baseUrl: string; transport?: string; apiKe
         ...(resolved.apiKey ? { Authorization: `Bearer ${resolved.apiKey}` } : {}),
         ...(resolved.headers ?? {}),
       },
+      ...(timeoutMs > 0 ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
     });
     if (!response.ok) return [];
     const payload = (await response.json()) as { data?: { id?: unknown; context_window?: unknown }[] };
