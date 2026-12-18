@@ -124,5 +124,8 @@ jobs:
           shopt -s nullglob
           files=(artifacts/*.zip artifacts/*.tar.gz artifacts/*.exe artifacts/*.dmg artifacts/*.deb artifacts/*.sha256 artifacts/update-manifest.json artifacts/*.neu)
           if [ ${#files[@]} -eq 0 ]; then echo "no desktop artifacts to attach" >&2; exit 1; fi
-          gh release upload "$tag" "${files[@]}" --clobber
+          # This job never checks out the repository, so gh cannot infer the
+          # repo from a git remote; name it explicitly or every upload dies
+          # with "fatal: not a git repository".
+          gh release upload "$tag" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
           printf 'attached %d files to %s\n' "${#files[@]}" "$tag"
