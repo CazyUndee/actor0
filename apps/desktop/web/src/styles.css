@@ -734,6 +734,12 @@ button, input, textarea { font: inherit; color: inherit; }
   animation: push-open 0.26s cubic-bezier(0.22, 0.9, 0.24, 1.06);
 }
 .session-menu::-webkit-scrollbar { width: 0; height: 0; }
+/* A filter for the picker. Same field as the panels use, inset to line up with
+   the action rows; the clear button only exists while there is text. */
+.session-search { padding: 2px 4px 8px; }
+.session-search .search-field { padding: 5px 8px; border-radius: 8px; background: var(--surface2); }
+.session-search-clear { border: none; background: transparent; color: var(--muted); cursor: pointer; padding: 0 2px; font-size: 15px; line-height: 1; }
+.session-search-clear:hover { color: var(--text); }
 
 /* The silhouette. Its box is wider than the panel's by the flare on each side
    and by 2px of clipped stroke all round, and it is placed by the same two

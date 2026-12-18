@@ -11,8 +11,10 @@ import { useMenuAnchor } from "./useMenuAnchor";
  *
  *   - conversations are grouped by the directory they happened in, the group
  *     named by the last path segment (d:/projects/actor0 -> "actor0");
- *   - the conversation currently streaming shimmers, the current one carries a
- *     tick, and ones the agent stopped on while the app was open carry a dot;
+ *   - the current conversation shimmers, the current one carries a tick, and
+ *     ones the agent stopped on while the app was open carry a dot;
+ *   - a search box narrows the list as you type (title, directory, date, id,
+ *     model), and Enter opens the first match;
  *   - "new" opens a form that takes a path (or opens the file manager);
  *   - "delete" turns the list into a checkbox picker for removing conversations.
  *
@@ -24,6 +26,26 @@ import { useMenuAnchor } from "./useMenuAnchor";
  *  number rather than a copy: the list is the one place a big history is
  *  rebuilt on a click. */
 export const SESSION_FIRST_PAGE = 24;
+
+/**
+ * Narrow a conversation list by what the reader types.
+ *
+ * Every word must appear somewhere in the conversation's title, directory,
+ * session id, model or date, so "twig key" finds the titled conversation and a
+ * date like 2026-10 finds the untitled ones. Filtering happens over all saved
+ * summaries, not only the page that is currently rendered — otherwise search
+ * would be unable to find the very conversations the first page hid.
+ */
+export function filterSessions(sessions: SessionSummary[], query: string): SessionSummary[] {
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (terms.length === 0) return sessions;
+  return sessions.filter((session) => {
+    const haystack = [session.title ?? "", session.cwd ?? "", session.id, session.model, session.updatedAt.slice(0, 10)]
+      .join(" ")
+      .toLowerCase();
+    return terms.every((term) => haystack.includes(term));
+  });
+}
 
 /** The group label for a session's cwd: the last path segment, or "unsaved" when a session predates cwd capture. */
 function groupOf(cwd?: string): string {
@@ -80,6 +102,7 @@ export function SessionDropdown(props: {
    */
   const FIRST_PAGE = SESSION_FIRST_PAGE;
   const [limit, setLimit] = useState(FIRST_PAGE);
+  const [query, setQuery] = useState("");
   /** Kept mounted after `open` turns false, until the exit animation ends. */
   const [rendered, setRendered] = useState(open);
   const mounted = open || rendered;
@@ -103,9 +126,15 @@ export function SessionDropdown(props: {
       setMode("list");
       setChecked(new Set());
       setLimit(FIRST_PAGE);
+      setQuery("");
     }, reduced ? 0 : 260);
     return () => window.clearTimeout(timer);
   }, [open, rendered]);
+
+  // A new query is a new list: start at its first page again.
+  useEffect(() => {
+    setLimit(FIRST_PAGE);
+  }, [query]);
 
   // Fill the rest only when the reader asks for it. An idle fill sounds
   // harmless, but it rebuilt the other 305 rows while the menu was open — a
@@ -113,7 +142,8 @@ export function SessionDropdown(props: {
   // that shows ten rows has no reason to own the other 319.
   const revealMore = () => setLimit((value) => value + SESSION_FIRST_PAGE * 2);
 
-  const visible = props.sessions.length > limit ? props.sessions.slice(0, limit) : props.sessions;
+  const matched = useMemo(() => filterSessions(props.sessions, query), [props.sessions, query]);
+  const visible = matched.length > limit ? matched.slice(0, limit) : matched;
 
   const grouped = useMemo(() => {
     const groups = new Map<string, SessionSummary[]>();
@@ -138,7 +168,7 @@ export function SessionDropdown(props: {
         if (b.name === "elsewhere") return -1;
         return (b.sessions[0]?.updatedAt ?? "").localeCompare(a.sessions[0]?.updatedAt ?? "");
       });
-  }, [props.sessions, limit]);
+  }, [matched, limit]);
 
   // The same placement every bar menu uses (see useMenuAnchor): the leftmost
   // trigger opens from the bar's left wall, so this panel and the bar share one
@@ -171,7 +201,7 @@ export function SessionDropdown(props: {
         <div className={`session-menu ${menuClass} ${closing ? "closing" : ""}`} role="menu" ref={menuRef}
           onScroll={(event) => {
             const el = event.currentTarget;
-            if (props.sessions.length > limit && el.scrollTop + el.clientHeight >= el.scrollHeight - 160) revealMore();
+            if (matched.length > limit && el.scrollTop + el.clientHeight >= el.scrollHeight - 160) revealMore();
           }}
         >
           {mode === "list" ? (
@@ -189,7 +219,50 @@ export function SessionDropdown(props: {
                   delete conversations…
                 </button>
               </div>
-              {grouped.length === 0 ? <div className="session-empty">no saved conversations</div> : null}
+              <div className="session-search">
+                <div className="search-field">
+                  <span className="search-icon">⌕</span>
+                  <input
+                    className="search-input"
+                    data-autofocus
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                    placeholder="search conversations…"
+                    aria-label="Search conversations"
+                    spellCheck={false}
+                    autoComplete="off"
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" && query.trim()) {
+                        // Enter takes the first match; the pointer still picks
+                        // any row. With an empty query it does nothing rather
+                        // than loading whichever conversation happens to be first.
+                        event.preventDefault();
+                        menuRef.current?.querySelector<HTMLButtonElement>(".session-item")?.click();
+                      } else if (event.key === "Escape" && query) {
+                        // First Escape clears the filter; the next closes the menu.
+                        event.preventDefault();
+                        event.stopPropagation();
+                        setQuery("");
+                      }
+                    }}
+                  />
+                  {query ? (
+                    <button
+                      type="button"
+                      className="session-search-clear"
+                      aria-label="Clear search"
+                      title="Clear search"
+                      onClick={() => setQuery("")}
+                    >
+                      ×
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+              {props.sessions.length === 0 ? <div className="session-empty">no saved conversations</div> : null}
+              {props.sessions.length > 0 && matched.length === 0 ? (
+                <div className="session-empty">no conversations match “{query.trim()}”</div>
+              ) : null}
               {grouped.map((group) => (
                 <div key={group.name} className="session-group">
                   <div className="session-group-name">{group.name}</div>
@@ -218,14 +291,14 @@ export function SessionDropdown(props: {
                   })}
                 </div>
               ))}
-              {props.sessions.length > limit ? (
+              {matched.length > limit ? (
                 <button
                   type="button"
                   role="menuitem"
                   className="session-more"
                   onClick={revealMore}
                 >
-                  {props.sessions.length - limit} older conversations…
+                  {matched.length - limit} older conversations…
                 </button>
               ) : null}
             </>

@@ -7,7 +7,7 @@ import { Markdown } from "./components/Markdown";
 import { Composer } from "./components/Composer";
 import { Panel } from "./components/Panels";
 import { BarDropdown } from "./components/BarDropdown";
-import { SessionDropdown, SESSION_FIRST_PAGE } from "./components/SessionDropdown";
+import { SessionDropdown, SESSION_FIRST_PAGE, filterSessions } from "./components/SessionDropdown";
 
 /**
  * Does it actually render?
@@ -273,8 +273,7 @@ describe("rendering the conversation picker", () => {
   it("paints one page of a long list, not every saved conversation", () => {
     // The first frame is the one the user waits on. A machine with hundreds of
     // conversations must not build hundreds of rows to show the ten that fit;
-    // the rest arrive in an idle callback (which a server render never runs, so
-    // this is exactly the first-paint markup).
+    // the rest are revealed on demand.
     const many = Array.from({ length: 200 }, (_, index) => ({
       id: `s${index}`,
       updatedAt: `2026-11-14T10:${String(index % 60).padStart(2, "0")}:00Z`,
@@ -299,6 +298,35 @@ describe("rendering the conversation picker", () => {
     assert.equal((html.match(/class="session-item(?![\w-])/g) ?? []).length, SESSION_FIRST_PAGE, "one page of rows on the first paint");
     assert.ok(html.includes(`${200 - SESSION_FIRST_PAGE} older conversations`), "the hidden tail is one click away");
     assert.ok(!html.includes("conversation 199"), "the tail is not rendered yet");
+  });
+
+  it("offers a search field that filters across title, directory, id and model", () => {
+    const html = markup(
+      <SessionDropdown
+        sessions={sessions}
+        currentId={null}
+        busy={false}
+        stopped={new Set()}
+        onLoad={() => {}}
+        onNew={() => {}}
+        onDelete={() => {}}
+        onPickFolder={async () => undefined}
+        initiallyOpen
+      />,
+    );
+    assert.ok(html.includes('placeholder="search conversations…"'), "the picker has a search box");
+    assert.ok(html.includes("data-autofocus"), "opening the picker puts the cursor in the search box");
+
+    const all = [
+      { id: "2026-12-09T20-30-55-763Z", updatedAt: "2026-12-09T20:30:55Z", model: "gpt-4o", messageCount: 4, cwd: "d:/projects/actor0", title: "TWIG API Key Check" },
+      { id: "2026-11-13T09-00-00-000Z", updatedAt: "2026-11-13T09:00:00Z", model: "agnes-3.0-flash", messageCount: 1, cwd: "d:/projects/other" },
+    ];
+    assert.deepEqual(filterSessions(all, "twig key").map((s) => s.id), [all[0]!.id], "multi-word title match");
+    assert.deepEqual(filterSessions(all, "OTHER").map((s) => s.id), [all[1]!.id], "directory match, case-insensitive");
+    assert.deepEqual(filterSessions(all, "2026-12-09").map((s) => s.id), [all[0]!.id], "date/id match finds untitled conversations too");
+    assert.deepEqual(filterSessions(all, "agnes").map((s) => s.id), [all[1]!.id], "model match");
+    assert.equal(filterSessions(all, "nothing-like-this").length, 0);
+    assert.equal(filterSessions(all, "   ").length, 2, "an empty query is the whole list");
   });
 });
 

@@ -60,7 +60,10 @@ export function useMenuAnchor(open: boolean): {
   useEffect(() => {
     if (!open) return;
     const frame = requestAnimationFrame(() => {
-      menuRef.current?.querySelector<HTMLElement>("[role='menuitem']")?.focus();
+      // A menu with a filter focuses its search box rather than its first row:
+      // opening the conversation picker and typing should narrow it, not jump
+      // to "new conversation".
+      menuRef.current?.querySelector<HTMLElement>("[data-autofocus], [role='menuitem']")?.focus();
     });
     return () => cancelAnimationFrame(frame);
   }, [open]);
