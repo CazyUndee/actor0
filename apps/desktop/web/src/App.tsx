@@ -1033,6 +1033,19 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [primeGlass]);
 
+  // Reuse the entry elements while the entries are unchanged. Typing into the
+  // composer changes App state on every keystroke; rebuilding this array made
+  // React reconcile a whole transcript for each character. Tokens still create
+  // a new entries array, and the memoised EntryView skips the unchanged ones.
+  const entrySlots = useMemo(
+    () => conversation.entries.map((entry, index) => (
+      <div className="entry-slot" data-entry-index={index} key={`${entry.kind}-${index}`}>
+        <EntryView entry={entry} />
+      </div>
+    )),
+    [conversation.entries],
+  );
+
   const version = versionLabel(agentInfo);
   const mascotSrc = mascotDataUri(face);
 
@@ -1303,11 +1316,7 @@ export function App() {
               <div className="empty-hint">Ask a question, or type / for commands.</div>
             </div>
           ) : null}
-          {conversation.entries.map((entry, index) => (
-            <div className="entry-slot" data-entry-index={index} key={`${entry.kind}-${index}`}>
-              <EntryView entry={entry} />
-            </div>
-          ))}
+          {entrySlots}
           {busy ? (
             <div className="live">
               {/* The ChatGPT-style shimmer from the TUI: a soft highlight sweeping

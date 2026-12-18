@@ -1,5 +1,5 @@
 /* eslint-disable react/no-array-index-key -- A parsed markdown document has no stable identity for its blocks or inline runs: they are produced fresh from the answer text on every render, and the list is append-only within a render, so the index is the identity. */
-import { Fragment, type ReactNode } from "react";
+import { Fragment, memo, type ReactNode } from "react";
 import { parseInline, parseMarkdown, type Block, type Inline, type ListBlock } from "../markdown";
 import { highlight } from "../highlight";
 
@@ -153,7 +153,8 @@ function BlockView({ block, index }: { block: Block; index: number }): ReactNode
   }
 }
 
-export function Markdown({ text }: { text: string }) {
+/** Parsing and highlighting are the expensive part; unchanged text skips both. */
+export const Markdown = memo(function Markdown({ text }: { text: string }) {
   const blocks = parseMarkdown(text);
   return (
     <div className="md">
@@ -162,4 +163,4 @@ export function Markdown({ text }: { text: string }) {
       ))}
     </div>
   );
-}
+});

@@ -1,5 +1,5 @@
 /* eslint-disable react/no-array-index-key -- A tool result is a string; its diff lines have no identity beyond their position, and the list is append-only. */
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import type { Entry } from "../conversation";
 
 import { Markdown } from "./Markdown";
@@ -63,7 +63,13 @@ export function ToolEntry({ entry }: { entry: Extract<Entry, { kind: "tool" }> }
   );
 }
 
-export function EntryView({ entry }: { entry: Entry }) {
+/**
+ * Memoised on the entry object. The conversation reducer keeps committed
+ * entries by identity when a token, a draft keystroke or a notice changes the
+ * surrounding state; without this, a 971-entry transcript re-rendered — and
+ * re-parsed every markdown block in it — on every character typed.
+ */
+export const EntryView = memo(function EntryView({ entry }: { entry: Entry }) {
   switch (entry.kind) {
     case "user":
       return (
@@ -132,7 +138,7 @@ export function EntryView({ entry }: { entry: Entry }) {
     default:
       return null;
   }
-}
+});
 
 /**
  * The thinking block.
